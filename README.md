@@ -8,7 +8,8 @@ Eski ağ alıcılarında (örneğin Pioneer VSX serisi) dahili internet radyosu 
 
 ## Özellikler
 
-- Telefona uygun web arayüzü, ana ekrana uygulama gibi eklenebilir
+- Telefona uygun, İngilizce web arayüzü; ana ekrana uygulama gibi eklenebilir
+- İstasyonlar logolarıyla gösterilir. Logolar eklenirken otomatik bulunur (radio-browser.info), bilgisayarda saklanır ve Düzenle > Logo ile değiştirilebilir
 - Tek dokunuşla istasyon çalma, durdurma, ses açma ve kısma
 - İstasyon arama ([radio-browser.info](https://www.radio-browser.info)), "Sadece Türkiye" filtresiyle
 - Yayın adresiyle elle ekleme; eklemeden önce yayın ffprobe ile test edilir
@@ -67,7 +68,7 @@ cargo build --release
 AMP_HOST=<receiver-ip> ./target/release/radyo   # then open http://<this-machine>:8090
 ```
 
-Requires `ffmpeg`, `ffprobe` and `curl`. Pioneer receivers also get auto power-on and volume control through their IP control port (8102). The UI is in Turkish. There is no authentication, so keep it on your home network.
+Requires `ffmpeg`, `ffprobe` and `curl`. Pioneer receivers also get auto power-on and volume control through their IP control port (8102). The UI is in English and shows each station by its logo (found automatically on radio-browser.info, cached locally, changeable under Edit > Logo). There is no authentication, so keep it on your home network.
 
 ## Lisans / License
 
