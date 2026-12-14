@@ -1,7 +1,8 @@
 //! Radyo Kumandasi / DLNA Radio Remote
 //!
-//! Plays any internet radio stream on an old DLNA/UPnP receiver (e.g. Pioneer VSX)
-//! by transcoding it to plain MP3 with ffmpeg and handing the receiver a local URL.
+//! Plays any internet radio stream on an old DLNA/UPnP receiver (e.g. Pioneer VSX).
+//! The stream is decoded with ffmpeg and handed to the receiver as lossless FLAC
+//! (or WAV / MP3 320), with an optional 3-band equalizer.
 //! Serves a mobile web page to pick, add (search radio-browser.info) and remove stations.
 
 use serde::{Deserialize, Serialize};
@@ -13,35 +14,70 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 const INDEX_HTML: &str = include_str!("index.html");
 const ICON_SVG: &str = include_str!("icon.svg");
 const MANIFEST: &str = r##"{"name":"Radyo Kumandası","short_name":"Radyo","start_url":"/","display":"standalone","background_color":"#111111","theme_color":"#111111","icons":[{"src":"/icon.svg","sizes":"any","type":"image/svg+xml"}]}"##;
 const PROTOCOLS: &str = "http,https,tcp,tls,crypto";
 
-const DEFAULT_STATIONS: [(&str, &str); 6] = [
-    ("Joy FM", "http://playerservices.streamtheworld.com/api/livestream-redirect/JOY_FM.mp3"),
-    ("Radyo Fenomen", "https://live.radyofenomen.com/fenomen/128/icecast.audio"),
-    ("Radyo Voyage", "http://voyagewmp.radyotvonline.com/;stream.mp3"),
-    ("Power Smooth Jazz", "https://listen.powerapp.com.tr/powersmoothjazz/mpeg/icecast.audio"),
-    ("Power Smooth", "https://listen.powerapp.com.tr/powersmooth/mpeg/icecast.audio"),
-    ("Power Pop", "https://listen.powerapp.com.tr/powerpop/mpeg/icecast.audio"),
+/// Highest-quality public streams found for each default station (name, url, sample rate).
+const DEFAULT_STATIONS: [(&str, &str, u32); 6] = [
+    ("Joy FM", "http://playerservices.streamtheworld.com/api/livestream-redirect/JOY_FM128AAC.aac", 44100),
+    ("Radyo Fenomen", "https://live.radyofenomen.com/fenomen/256/chunks.m3u8", 48000),
+    ("Radyo Voyage", "https://dygedge.radyotvonline.net/radyovoyage/playlist.m3u8", 44100),
+    ("Power Smooth Jazz", "https://listen.powerapp.com.tr/powersmoothjazz/256/chunks.m3u8", 44100),
+    ("Power Smooth", "https://listen.powerapp.com.tr/powersmooth/256/chunks.m3u8", 44100),
+    ("Power Pop", "https://listen.powerapp.com.tr/powerpop/256/chunks.m3u8", 44100),
 ];
+
+// ---------------------------------------------------------------- data
 
 #[derive(Serialize, Deserialize, Clone)]
 struct Station {
     id: u32,
     name: String,
     url: String,
+    /// Source sample rate; 44100 and 48000 are passed through untouched.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rate: Option<u32>,
+}
+
+/// 3-band equalizer in dB (-12..12).
+#[derive(Serialize, Deserialize, Clone, Copy, Default)]
+struct Eq {
+    bass: i32,
+    mid: i32,
+    treble: i32,
+}
+
+impl Eq {
+    fn clamped(self) -> Eq {
+        Eq { bass: self.bass.clamp(-12, 12), mid: self.mid.clamp(-12, 12), treble: self.treble.clamp(-12, 12) }
+    }
+    /// ffmpeg filter chain. The level is lowered first by the largest boost so nothing clips.
+    fn filter(self) -> Option<String> {
+        if self.bass == 0 && self.mid == 0 && self.treble == 0 {
+            return None;
+        }
+        let headroom = [self.bass, self.mid, self.treble, 0].into_iter().max().unwrap_or(0);
+        Some(format!(
+            "volume=-{headroom}dB,bass=g={}:f=100:w=0.7,equalizer=f=1000:t=o:w=1.5:g={},treble=g={}:f=8000:w=0.7",
+            self.bass, self.mid, self.treble
+        ))
+    }
 }
 
 #[derive(Serialize, Deserialize)]
 struct Store {
     next_id: u32,
     stations: Vec<Station>,
+    #[serde(default)]
+    eq: Eq,
 }
 
 impl Store {
@@ -49,9 +85,55 @@ impl Store {
         let stations: Vec<Station> = DEFAULT_STATIONS
             .iter()
             .enumerate()
-            .map(|(i, (n, u))| Station { id: i as u32 + 1, name: n.to_string(), url: u.to_string() })
+            .map(|(i, (n, u, r))| Station { id: i as u32 + 1, name: n.to_string(), url: u.to_string(), rate: Some(*r) })
             .collect();
-        Store { next_id: stations.len() as u32 + 1, stations }
+        Store { next_id: stations.len() as u32 + 1, stations, eq: Eq::default() }
+    }
+}
+
+/// Format sent to the receiver. FLAC is lossless, so the stream is not compressed a second time.
+#[derive(Clone, Copy, PartialEq)]
+enum Fmt {
+    Flac,
+    Wav,
+    Mp3,
+}
+
+impl Fmt {
+    fn from_env() -> Fmt {
+        match env::var("RADYO_FORMAT").unwrap_or_default().to_lowercase().as_str() {
+            "mp3" => Fmt::Mp3,
+            "wav" => Fmt::Wav,
+            _ => Fmt::Flac,
+        }
+    }
+    fn ext(self) -> &'static str {
+        match self {
+            Fmt::Flac => "flac",
+            Fmt::Wav => "wav",
+            Fmt::Mp3 => "mp3",
+        }
+    }
+    fn mime(self) -> &'static str {
+        match self {
+            Fmt::Flac => "audio/x-flac",
+            Fmt::Wav => "audio/wav",
+            Fmt::Mp3 => "audio/mpeg",
+        }
+    }
+    fn label(self) -> &'static str {
+        match self {
+            Fmt::Flac => "FLAC kayıpsız",
+            Fmt::Wav => "WAV kayıpsız",
+            Fmt::Mp3 => "MP3 320 kbps",
+        }
+    }
+    fn codec_args(self) -> &'static [&'static str] {
+        match self {
+            Fmt::Flac => &["-c:a", "flac", "-compression_level", "0", "-sample_fmt", "s16", "-f", "flac"],
+            Fmt::Wav => &["-c:a", "pcm_s16le", "-f", "wav"],
+            Fmt::Mp3 => &["-c:a", "libmp3lame", "-b:a", "320k", "-f", "mp3"],
+        }
     }
 }
 
@@ -62,6 +144,8 @@ struct App {
     data_path: PathBuf,
     amp_host: String,
     port: u16,
+    fmt: Fmt,
+    nonce: AtomicU64,
 }
 
 impl App {
@@ -80,6 +164,9 @@ impl App {
     }
     fn stations(&self) -> Vec<Station> {
         self.store.lock().unwrap().stations.clone()
+    }
+    fn eq(&self) -> Eq {
+        self.store.lock().unwrap().eq
     }
 }
 
@@ -333,10 +420,13 @@ fn local_ip_towards(host: &str) -> String {
 fn play(app: &App, id: u32) -> Result<String, String> {
     let _guard = app.op.lock().unwrap();
     let st = app.station(id).ok_or("İstasyon bulunamadı")?;
-    let url = format!("http://{}:{}/s/{}.mp3", local_ip_towards(&app.amp_host), app.port, id);
+    // A fresh query value makes the receiver open a new connection even for the same station.
+    let n = app.nonce.fetch_add(1, Ordering::Relaxed);
+    let url = format!("http://{}:{}/s/{}.{}?v={}", local_ip_towards(&app.amp_host), app.port, id, app.fmt.ext(), n);
     let didl = format!(
-        r##"<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"><item id="1" parentID="0" restricted="1"><dc:title>{}</dc:title><upnp:class>object.item.audioItem.audioBroadcast</upnp:class><res protocolInfo="http-get:*:audio/mpeg:*">{}</res></item></DIDL-Lite>"##,
+        r##"<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"><item id="1" parentID="0" restricted="1"><dc:title>{}</dc:title><upnp:class>object.item.audioItem.audioBroadcast</upnp:class><res protocolInfo="http-get:*:{}:*">{}</res></item></DIDL-Lite>"##,
         xml_escape(&st.name),
+        app.fmt.mime(),
         xml_escape(&url)
     );
     amp_send(&app.amp_host, &["PO"]);
@@ -383,22 +473,32 @@ fn status_json(app: &App) -> Value {
         "station": name,
         "power": amp.power_on,
         "volume_db": amp.vol_db,
+        "format": app.fmt.label(),
+        "v": VERSION,
     })
 }
 
-// ---------------------------------------------------------------- stations
+// ---------------------------------------------------------------- stations and equalizer
 
 fn valid_url(u: &str) -> bool {
     (u.starts_with("http://") || u.starts_with("https://")) && u.len() < 2000 && !u.chars().any(char::is_whitespace)
 }
 
-fn probe_audio(url: &str) -> bool {
-    Command::new("timeout")
-        .args(["15", "ffprobe", "-v", "error", "-protocol_whitelist", PROTOCOLS, "-show_entries", "stream=codec_type", "-of", "csv=p=0", url])
+/// Checks that the URL carries audio and returns its sample rate.
+fn probe_audio(url: &str) -> Option<u32> {
+    let out = Command::new("timeout")
+        .args([
+            "15", "ffprobe", "-v", "error", "-protocol_whitelist", PROTOCOLS, "-select_streams", "a", "-show_entries",
+            "stream=codec_type,sample_rate", "-of", "csv=p=0", url,
+        ])
         .stdin(Stdio::null())
         .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).contains("audio"))
-        .unwrap_or(false)
+        .ok()?;
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("audio,"))
+        .filter_map(|r| r.trim().parse::<u32>().ok())
+        .next()
 }
 
 #[derive(Deserialize)]
@@ -423,12 +523,13 @@ fn add_station(app: &App, s: &mut TcpStream, body: &[u8]) {
     if app.stations().iter().any(|x| x.url == url) {
         return json_err(s, 400, "Bu istasyon zaten listede");
     }
-    if !probe_audio(&url) {
-        return json_err(s, 400, "Bu adresten ses alınamadı, adresi kontrol edin");
-    }
+    let rate = match probe_audio(&url) {
+        Some(r) => r,
+        None => return json_err(s, 400, "Bu adresten ses alınamadı, adresi kontrol edin"),
+    };
     let st = {
         let mut store = app.store.lock().unwrap();
-        let st = Station { id: store.next_id, name, url };
+        let st = Station { id: store.next_id, name, url, rate: Some(rate) };
         store.next_id += 1;
         store.stations.push(st.clone());
         st
@@ -451,6 +552,21 @@ fn delete_station(app: &App, s: &mut TcpStream, id: u32) {
     json_resp(s, 200, &json!({ "ok": true }));
 }
 
+fn set_eq(app: &App, s: &mut TcpStream, body: &[u8]) {
+    let eq = match serde_json::from_slice::<Eq>(body) {
+        Ok(v) => v.clamped(),
+        Err(_) => return json_err(s, 400, "Geçersiz ekolayzer değeri"),
+    };
+    app.store.lock().unwrap().eq = eq;
+    app.save();
+    // The filter is fixed when ffmpeg starts, so restart the current station to apply it.
+    let current = *app.playing.lock().unwrap();
+    if let Some(id) = current {
+        let _ = play(app, id);
+    }
+    json_resp(s, 200, &json!(eq));
+}
+
 fn search(q: &str, country: Option<&str>) -> Vec<Value> {
     let mut extra = String::new();
     if let Some(c) = country {
@@ -458,10 +574,10 @@ fn search(q: &str, country: Option<&str>) -> Vec<Value> {
     }
     for host in ["de1", "nl1", "at1"] {
         let url = format!(
-            "https://{host}.api.radio-browser.info/json/stations/search?name={}{extra}&hidebroken=true&order=clickcount&reverse=true&limit=25",
+            "https://{host}.api.radio-browser.info/json/stations/search?name={}{extra}&hidebroken=true&order=bitrate&reverse=true&limit=25",
             percent_encode(q)
         );
-        let out = match Command::new("curl").args(["-s", "-m", "12", "-A", "radyo-kumandasi/0.1", &url]).output() {
+        let out = match Command::new("curl").args(["-s", "-m", "12", "-A", "radyo-kumandasi/0.2", &url]).output() {
             Ok(o) => o,
             Err(_) => continue,
         };
@@ -496,29 +612,39 @@ fn serve_stream(app: &App, mut s: TcpStream, id: u32, head_only: bool) {
         None => return respond(&mut s, 404, "text/plain", b"not found"),
     };
     let head = format!(
-        "HTTP/1.0 200 OK\r\nContent-Type: audio/mpeg\r\nCache-Control: no-cache\r\nicy-name: {}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.0 200 OK\r\nContent-Type: {}\r\nCache-Control: no-cache\r\nicy-name: {}\r\nConnection: close\r\n\r\n",
+        app.fmt.mime(),
         ascii_only(&st.name)
     );
     if s.write_all(head.as_bytes()).is_err() || head_only {
         return;
     }
     let _ = s.set_write_timeout(Some(Duration::from_secs(30)));
-    let child = Command::new("ffmpeg")
-        .args([
-            "-nostdin", "-loglevel", "error", "-protocol_whitelist", PROTOCOLS, "-reconnect", "1", "-reconnect_streamed", "1",
-            "-reconnect_delay_max", "10", "-i", &st.url, "-vn", "-ac", "2", "-ar", "44100", "-c:a", "libmp3lame", "-b:a", "192k",
-            "-f", "mp3", "pipe:1",
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn();
+    let mut args: Vec<String> = [
+        "-nostdin", "-loglevel", "error", "-protocol_whitelist", PROTOCOLS, "-reconnect", "1", "-reconnect_streamed", "1",
+        "-reconnect_delay_max", "10", "-i", &st.url, "-vn", "-ac", "2",
+    ]
+    .iter()
+    .map(|a| a.to_string())
+    .collect();
+    if let Some(f) = app.eq().filter() {
+        args.push("-af".into());
+        args.push(f);
+    }
+    // Keep the source sample rate when the receiver supports it, otherwise resample once.
+    if !matches!(st.rate, Some(44100) | Some(48000)) {
+        args.push("-ar".into());
+        args.push("44100".into());
+    }
+    args.extend(app.fmt.codec_args().iter().map(|a| a.to_string()));
+    args.push("pipe:1".into());
+    let child = Command::new("ffmpeg").args(&args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn();
     let mut child = match child {
         Ok(c) => c,
         Err(_) => return,
     };
     if let Some(mut out) = child.stdout.take() {
-        let mut buf = [0u8; 8192];
+        let mut buf = [0u8; 16384];
         loop {
             match out.read(&mut buf) {
                 Ok(0) | Err(_) => break,
@@ -536,6 +662,10 @@ fn serve_stream(app: &App, mut s: TcpStream, id: u32, head_only: bool) {
 
 // ---------------------------------------------------------------- routing
 
+fn vol(app: &App, up: bool) {
+    amp_send(&app.amp_host, if up { &["VU", "VU", "VU", "VU"] } else { &["VD", "VD", "VD", "VD"] });
+}
+
 fn handle(app: Arc<App>, mut s: TcpStream) {
     let _ = s.set_read_timeout(Some(Duration::from_secs(15)));
     let req = match read_request(&s) {
@@ -546,18 +676,22 @@ fn handle(app: Arc<App>, mut s: TcpStream) {
     let p = req.path.as_str();
 
     if let Some(rest) = p.strip_prefix("/s/") {
-        return match (m, rest.trim_end_matches(".mp3").parse::<u32>().ok()) {
+        return match (m, rest.split('.').next().and_then(|x| x.parse::<u32>().ok())) {
             ("GET", Some(id)) => serve_stream(&app, s, id, false),
             ("HEAD", Some(id)) => serve_stream(&app, s, id, true),
             _ => respond(&mut s, 404, "text/plain", b"not found"),
         };
     }
     match (m, p) {
-        ("GET", "/") | ("GET", "/index.html") => respond(&mut s, 200, "text/html; charset=utf-8", INDEX_HTML.as_bytes()),
+        ("GET", "/") | ("GET", "/index.html") => {
+            respond(&mut s, 200, "text/html; charset=utf-8", INDEX_HTML.replace("__VERSION__", VERSION).as_bytes())
+        }
         ("GET", "/icon.svg") => respond(&mut s, 200, "image/svg+xml", ICON_SVG.as_bytes()),
         ("GET", "/manifest.webmanifest") => respond(&mut s, 200, "application/manifest+json", MANIFEST.as_bytes()),
         ("GET", "/api/stations") => json_resp(&mut s, 200, &json!(app.stations())),
         ("GET", "/api/status") => json_resp(&mut s, 200, &status_json(&app)),
+        ("GET", "/api/eq") => json_resp(&mut s, 200, &json!(app.eq())),
+        ("POST", "/api/eq") => set_eq(&app, &mut s, &req.body),
         ("GET", "/api/search") => {
             let q = req.query.get("q").map(|v| v.trim().to_string()).unwrap_or_default();
             if q.chars().count() < 2 {
@@ -572,13 +706,30 @@ fn handle(app: Arc<App>, mut s: TcpStream) {
             json_resp(&mut s, 200, &json!({ "ok": true }));
         }
         ("POST", "/api/vol/up") => {
-            amp_send(&app.amp_host, &["VU", "VU", "VU", "VU"]);
+            vol(&app, true);
             json_resp(&mut s, 200, &json!({ "ok": true }));
         }
         ("POST", "/api/vol/down") => {
-            amp_send(&app.amp_host, &["VD", "VD", "VD", "VD"]);
+            vol(&app, false);
             json_resp(&mut s, 200, &json!({ "ok": true }));
         }
+        // Routes of the first page version, kept so an old copy saved on a home screen still works.
+        ("POST", "/play") => {
+            let idx = req.query.get("i").and_then(|v| v.parse::<usize>().ok());
+            if let Some(id) = idx.and_then(|i| app.stations().get(i).map(|st| st.id)) {
+                let _ = play(&app, id);
+            }
+            json_resp(&mut s, 200, &status_json(&app));
+        }
+        ("POST", "/stop") => {
+            stop(&app);
+            json_resp(&mut s, 200, &status_json(&app));
+        }
+        ("POST", "/vol") => {
+            vol(&app, req.query.get("d").map(|d| d == "up").unwrap_or(true));
+            json_resp(&mut s, 200, &status_json(&app));
+        }
+        ("GET", "/status") => json_resp(&mut s, 200, &status_json(&app)),
         _ => {
             if let Some(id) = p.strip_prefix("/api/play/").and_then(|x| x.parse::<u32>().ok()) {
                 if m != "POST" {
@@ -620,14 +771,27 @@ fn main() {
         .ok()
         .and_then(|t| serde_json::from_str::<Store>(&t).ok())
         .unwrap_or_else(Store::defaults);
-    let app = Arc::new(App { store: Mutex::new(store), playing: Mutex::new(None), op: Mutex::new(()), data_path, amp_host, port });
+    let app = Arc::new(App {
+        store: Mutex::new(store),
+        playing: Mutex::new(None),
+        op: Mutex::new(()),
+        data_path,
+        amp_host,
+        port,
+        fmt: Fmt::from_env(),
+        nonce: AtomicU64::new(1),
+    });
     app.save();
 
     let listener = TcpListener::bind(("0.0.0.0", port)).unwrap_or_else(|e| {
         eprintln!("Port {port} açılamadı: {e}");
         std::process::exit(1);
     });
-    eprintln!("Radyo Kumandası çalışıyor: http://<bu-bilgisayarın-ip-adresi>:{port}  (alıcı: {})", app.amp_host);
+    eprintln!(
+        "Radyo Kumandası {VERSION} çalışıyor: http://<bu-bilgisayarın-ip-adresi>:{port}  (alıcı: {}, format: {})",
+        app.amp_host,
+        app.fmt.label()
+    );
     for conn in listener.incoming().flatten() {
         let app = app.clone();
         thread::spawn(move || handle(app, conn));
