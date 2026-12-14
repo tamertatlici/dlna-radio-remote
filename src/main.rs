@@ -14,7 +14,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -24,6 +24,10 @@ const INDEX_HTML: &str = include_str!("index.html");
 const ICON_SVG: &str = include_str!("icon.svg");
 const MANIFEST: &str = r##"{"name":"Radyo Kumandası","short_name":"Radyo","start_url":"/","display":"standalone","background_color":"#111111","theme_color":"#111111","icons":[{"src":"/icon.svg","sizes":"any","type":"image/svg+xml"}]}"##;
 const PROTOCOLS: &str = "http,https,tcp,tls,crypto";
+/// Most simultaneous streams served (the receiver normally uses one).
+const MAX_STREAMS: usize = 4;
+/// How long a receiver status answer is reused, so open pages do not flood its control port.
+const AMP_CACHE: Duration = Duration::from_secs(2);
 
 /// Highest-quality public streams found for each default station (name, url, sample rate).
 const DEFAULT_STATIONS: [(&str, &str, u32); 6] = [
@@ -78,6 +82,9 @@ struct Store {
     stations: Vec<Station>,
     #[serde(default)]
     eq: Eq,
+    /// Station that was playing, used to resume after a restart.
+    #[serde(default)]
+    last_id: Option<u32>,
 }
 
 impl Store {
@@ -87,7 +94,7 @@ impl Store {
             .enumerate()
             .map(|(i, (n, u, r))| Station { id: i as u32 + 1, name: n.to_string(), url: u.to_string(), rate: Some(*r) })
             .collect();
-        Store { next_id: stations.len() as u32 + 1, stations, eq: Eq::default() }
+        Store { next_id: stations.len() as u32 + 1, stations, eq: Eq::default(), last_id: None }
     }
 }
 
@@ -146,6 +153,10 @@ struct App {
     port: u16,
     fmt: Fmt,
     nonce: AtomicU64,
+    amp_cache: Mutex<Option<(Instant, AmpStatus)>>,
+    /// Consecutive stream failures, used for the retry back-off.
+    fails: AtomicU32,
+    streams: AtomicUsize,
 }
 
 impl App {
@@ -167,6 +178,17 @@ impl App {
     }
     fn eq(&self) -> Eq {
         self.store.lock().unwrap().eq
+    }
+    fn set_last(&self, id: Option<u32>) {
+        let changed = {
+            let mut store = self.store.lock().unwrap();
+            let changed = store.last_id != id;
+            store.last_id = id;
+            changed
+        };
+        if changed {
+            self.save();
+        }
     }
 }
 
@@ -266,6 +288,7 @@ fn respond(s: &mut TcpStream, code: u16, ctype: &str, body: &[u8]) {
         404 => "Not Found",
         405 => "Method Not Allowed",
         502 => "Bad Gateway",
+        503 => "Service Unavailable",
         _ => "Error",
     };
     let head = format!(
@@ -327,6 +350,7 @@ fn amp_send(host: &str, cmds: &[&str]) {
     }
 }
 
+#[derive(Clone)]
 struct AmpStatus {
     power_on: Option<bool>,
     input: Option<String>,
@@ -374,6 +398,22 @@ fn amp_status(host: &str) -> AmpStatus {
         }
     }
     st
+}
+
+fn amp_status_cached(app: &App) -> AmpStatus {
+    let mut cache = app.amp_cache.lock().unwrap();
+    if let Some((t, st)) = cache.as_ref() {
+        if t.elapsed() < AMP_CACHE {
+            return st.clone();
+        }
+    }
+    let st = amp_status(&app.amp_host);
+    *cache = Some((Instant::now(), st.clone()));
+    st
+}
+
+fn forget_amp_status(app: &App) {
+    *app.amp_cache.lock().unwrap() = None;
 }
 
 /// UPnP AVTransport SOAP call. Returns true on HTTP 200.
@@ -449,6 +489,8 @@ fn play(app: &App, id: u32) -> Result<String, String> {
     }
     upnp(&app.amp_host, port, "Play", "<InstanceID>0</InstanceID><Speed>1</Speed>");
     *app.playing.lock().unwrap() = Some(id);
+    app.set_last(Some(id));
+    forget_amp_status(app);
     Ok(st.name)
 }
 
@@ -456,15 +498,21 @@ fn stop(app: &App) {
     let _guard = app.op.lock().unwrap();
     upnp(&app.amp_host, upnp_port(), "Stop", "<InstanceID>0</InstanceID>");
     *app.playing.lock().unwrap() = None;
+    app.set_last(None);
+    forget_amp_status(app);
 }
 
 fn status_json(app: &App) -> Value {
-    let amp = amp_status(&app.amp_host);
+    let amp = amp_status_cached(app);
     let mut id = *app.playing.lock().unwrap();
     let switched_away = amp.input.as_deref().map_or(false, |i| i != "47");
-    if amp.power_on == Some(false) || switched_away {
+    if id.is_some() && (amp.power_on == Some(false) || switched_away) {
         *app.playing.lock().unwrap() = None;
         id = None;
+        if switched_away {
+            // The listener chose another source on the receiver: do not resume after a restart.
+            app.set_last(None);
+        }
     }
     let name = id.and_then(|i| app.station(i)).map(|s| s.name);
     json!({
@@ -606,27 +654,86 @@ fn search(q: &str, country: Option<&str>) -> Vec<Value> {
 
 // ---------------------------------------------------------------- streaming
 
-fn serve_stream(app: &App, mut s: TcpStream, id: u32, head_only: bool) {
+/// Decrements the active-stream counter when a stream ends, whatever the path.
+struct StreamSlot<'a>(&'a AtomicUsize);
+
+impl Drop for StreamSlot<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// The source stream ended on its own: restart the same station with a growing pause,
+/// unless the listener stopped it, switched source or turned the receiver off.
+fn schedule_recovery(app: Arc<App>, id: u32, ran: Duration) {
+    let fails = if ran >= Duration::from_secs(60) {
+        app.fails.store(1, Ordering::SeqCst);
+        1
+    } else {
+        app.fails.fetch_add(1, Ordering::SeqCst) + 1
+    };
+    if fails > 6 {
+        eprintln!("Yayin tekrar tekrar kesildi, yeniden deneme durduruldu");
+        app.fails.store(0, Ordering::SeqCst);
+        let mut playing = app.playing.lock().unwrap();
+        if *playing == Some(id) {
+            *playing = None;
+        }
+        return;
+    }
+    let delay = Duration::from_secs((3u64 << (fails - 1)).min(120));
+    thread::spawn(move || {
+        thread::sleep(delay);
+        if *app.playing.lock().unwrap() != Some(id) {
+            return;
+        }
+        forget_amp_status(&app);
+        let amp = amp_status_cached(&app);
+        if amp.power_on == Some(false) || amp.input.as_deref().map_or(false, |i| i != "47") {
+            return;
+        }
+        eprintln!("Yayin yeniden baslatiliyor (deneme {fails})");
+        let _ = play(&app, id);
+    });
+}
+
+fn serve_stream(app: Arc<App>, mut s: TcpStream, id: u32, head_only: bool) {
     let st = match app.station(id) {
         Some(x) => x,
         None => return respond(&mut s, 404, "text/plain", b"not found"),
     };
+    if head_only {
+        let head = format!("HTTP/1.0 200 OK\r\nContent-Type: {}\r\nConnection: close\r\n\r\n", app.fmt.mime());
+        let _ = s.write_all(head.as_bytes());
+        return;
+    }
+    if app.streams.fetch_add(1, Ordering::SeqCst) >= MAX_STREAMS {
+        app.streams.fetch_sub(1, Ordering::SeqCst);
+        return respond(&mut s, 503, "text/plain", b"too many streams");
+    }
+    let _slot = StreamSlot(&app.streams);
     let head = format!(
         "HTTP/1.0 200 OK\r\nContent-Type: {}\r\nCache-Control: no-cache\r\nicy-name: {}\r\nConnection: close\r\n\r\n",
         app.fmt.mime(),
         ascii_only(&st.name)
     );
-    if s.write_all(head.as_bytes()).is_err() || head_only {
+    if s.write_all(head.as_bytes()).is_err() {
         return;
     }
     let _ = s.set_write_timeout(Some(Duration::from_secs(30)));
+    // rw_timeout turns a silent stall into an error, so a frozen source is restarted instead of hanging.
     let mut args: Vec<String> = [
-        "-nostdin", "-loglevel", "error", "-protocol_whitelist", PROTOCOLS, "-reconnect", "1", "-reconnect_streamed", "1",
-        "-reconnect_delay_max", "10", "-i", &st.url, "-vn", "-ac", "2",
+        "-nostdin", "-loglevel", "error", "-protocol_whitelist", PROTOCOLS, "-rw_timeout", "15000000", "-reconnect", "1",
+        "-reconnect_streamed", "1", "-reconnect_delay_max", "10",
     ]
     .iter()
     .map(|a| a.to_string())
     .collect();
+    if !st.url.contains(".m3u8") {
+        // Plain Icecast/Shoutcast streams: reconnect when the server ends the stream.
+        args.extend(["-reconnect_at_eof", "1"].iter().map(|a| a.to_string()));
+    }
+    args.extend(["-i", st.url.as_str(), "-vn", "-ac", "2"].iter().map(|a| a.to_string()));
     if let Some(f) = app.eq().filter() {
         args.push("-af".into());
         args.push(f);
@@ -643,12 +750,18 @@ fn serve_stream(app: &App, mut s: TcpStream, id: u32, head_only: bool) {
         Ok(c) => c,
         Err(_) => return,
     };
+    let started = Instant::now();
+    let mut source_ended = false;
     if let Some(mut out) = child.stdout.take() {
         let mut buf = [0u8; 16384];
         loop {
             match out.read(&mut buf) {
-                Ok(0) | Err(_) => break,
+                Ok(0) | Err(_) => {
+                    source_ended = true;
+                    break;
+                }
                 Ok(n) => {
+                    // A write error means the receiver closed the stream (stop, other station, power off).
                     if s.write_all(&buf[..n]).is_err() {
                         break;
                     }
@@ -658,27 +771,46 @@ fn serve_stream(app: &App, mut s: TcpStream, id: u32, head_only: bool) {
     }
     let _ = child.kill();
     let _ = child.wait();
+    if source_ended {
+        eprintln!("{} yayini kesildi ({} sn sonra)", st.name, started.elapsed().as_secs());
+        drop(s);
+        schedule_recovery(app.clone(), id, started.elapsed());
+    }
 }
 
 // ---------------------------------------------------------------- routing
 
 fn vol(app: &App, up: bool) {
     amp_send(&app.amp_host, if up { &["VU", "VU", "VU", "VU"] } else { &["VD", "VD", "VD", "VD"] });
+    forget_amp_status(app);
 }
 
 fn handle(app: Arc<App>, mut s: TcpStream) {
     let _ = s.set_read_timeout(Some(Duration::from_secs(15)));
+    let peer = s.peer_addr().map(|a| a.ip().to_string()).unwrap_or_default();
+    // Browsers that try HTTPS first (e.g. Safari) would wait on a plain-HTTP server; close at once so they fall back.
+    let mut first = [0u8; 1];
+    if matches!(s.peek(&mut first), Ok(1)) && first[0] == 0x16 {
+        eprintln!("{peer} HTTPS denemesi kapatildi (tarayici HTTP'ye donecek)");
+        return;
+    }
     let req = match read_request(&s) {
         Some(r) => r,
-        None => return,
+        None => {
+            eprintln!("{peer} istek okunamadi");
+            return;
+        }
     };
     let m = req.method.as_str();
     let p = req.path.as_str();
+    if !p.ends_with("status") {
+        eprintln!("{peer} {m} {p}");
+    }
 
     if let Some(rest) = p.strip_prefix("/s/") {
         return match (m, rest.split('.').next().and_then(|x| x.parse::<u32>().ok())) {
-            ("GET", Some(id)) => serve_stream(&app, s, id, false),
-            ("HEAD", Some(id)) => serve_stream(&app, s, id, true),
+            ("GET", Some(id)) => serve_stream(app, s, id, false),
+            ("HEAD", Some(id)) => serve_stream(app, s, id, true),
             _ => respond(&mut s, 404, "text/plain", b"not found"),
         };
     }
@@ -780,8 +912,27 @@ fn main() {
         port,
         fmt: Fmt::from_env(),
         nonce: AtomicU64::new(1),
+        amp_cache: Mutex::new(None),
+        fails: AtomicU32::new(0),
+        streams: AtomicUsize::new(0),
     });
     app.save();
+
+    // After a restart, continue the last station if the receiver is still on and on its DLNA input.
+    {
+        let app = app.clone();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_secs(5));
+            let last = app.store.lock().unwrap().last_id;
+            if let Some(id) = last {
+                let amp = amp_status_cached(&app);
+                if amp.power_on == Some(true) && amp.input.as_deref() == Some("47") {
+                    eprintln!("Kaldigi yerden devam ediliyor");
+                    let _ = play(&app, id);
+                }
+            }
+        });
+    }
 
     let listener = TcpListener::bind(("0.0.0.0", port)).unwrap_or_else(|e| {
         eprintln!("Port {port} açılamadı: {e}");

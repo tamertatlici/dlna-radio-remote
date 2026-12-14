@@ -68,7 +68,7 @@ summary{color:#7fd;padding:8px 0}
 <div class="band"><label>Bas</label><input id="eq-bass" type="range" min="-12" max="12" step="1" oninput="eqLabel()"><span id="eq-bass-v"></span></div>
 <div class="band"><label>Orta</label><input id="eq-mid" type="range" min="-12" max="12" step="1" oninput="eqLabel()"><span id="eq-mid-v"></span></div>
 <div class="band"><label>Tiz</label><input id="eq-treble" type="range" min="-12" max="12" step="1" oninput="eqLabel()"><span id="eq-treble-v"></span></div>
-<button class="apply" onclick="applyEq()">Uygula</button>
+<button id="eq-apply" class="apply" onclick="applyEq()">Uygula</button>
 
 <h2>İstasyon ekle</h2>
 <form onsubmit="search(event)"><input id="q" type="text" placeholder="İstasyon adı, ör. Kral FM" autocomplete="off"><button>Ara</button></form>
@@ -131,7 +131,11 @@ function renderStatus() {
   render();
 }
 async function load() { try { stations = await api('GET', '/api/stations'); render(true); } catch (e) { toast(e.message, true); } }
-async function refresh() { try { status = await api('GET', '/api/status'); renderStatus(); } catch (e) {} }
+async function refresh() {
+  if (document.hidden) return; // do not query the receiver while the page is in the background
+  try { status = await api('GET', '/api/status'); renderStatus(); }
+  catch (e) { if (pending == null) { $('#now').textContent = 'Sunucuya ulaşılamıyor'; $('#fmt').textContent = ''; } }
+}
 function toggleEdit() { editing = !editing; render(true); }
 async function play(st) {
   if (pending != null) return;
@@ -159,10 +163,14 @@ function setEq(v) { ['bass', 'mid', 'treble'].forEach((k, i) => $('#eq-' + k).va
 async function loadEq() { try { const e = await api('GET', '/api/eq'); setEq([e.bass, e.mid, e.treble]); } catch (e) {} }
 async function applyEq() {
   const [bass, mid, treble] = eqValues();
+  const btn = $('#eq-apply');
+  if (btn.disabled) return;
+  btn.disabled = true; btn.textContent = 'Uygulanıyor...';
   try {
     await api('POST', '/api/eq', {bass, mid, treble});
     toast(status.playing ? 'Ekolayzer uygulandı, yayın birkaç saniye içinde yeni sesle devam eder' : 'Ekolayzer kaydedildi');
   } catch (e) { toast(e.message, true); }
+  btn.disabled = false; btn.textContent = 'Uygula';
 }
 Object.keys(PRESETS).forEach(name => {
   const b = document.createElement('button'); b.textContent = name;
