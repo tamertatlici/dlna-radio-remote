@@ -2,7 +2,7 @@
 
 Eski ağ alıcılarında (örneğin Pioneer VSX serisi) dahili internet radyosu artık çalışmıyor: vTuner hizmeti kapandı ve birçok istasyon bu cihazların çözemediği HTTPS, AAC+ veya HLS formatlarına geçti.
 
-**Radyo Kumandası** evdeki her zaman açık bir Linux bilgisayarda çalışan küçük bir Rust uygulamasıdır. Seçtiğiniz yayını ffmpeg ile düz MP3'e çevirir ve alıcıya DLNA/UPnP üzerinden gönderir. Telefonunuzdan açtığınız bir sayfada istasyon seçer, arar, ekler ve silersiniz.
+**Radyo Kumandası** evdeki her zaman açık bir Linux bilgisayarda çalışan küçük bir Rust uygulamasıdır. Seçtiğiniz yayını ffmpeg ile çözer ve alıcıya DLNA/UPnP üzerinden kayıpsız FLAC olarak gönderir. Telefonunuzdan açtığınız bir sayfada istasyon seçer, arar, ekler ve silersiniz.
 
 *English summary below.*
 
@@ -12,7 +12,10 @@ Eski ağ alıcılarında (örneğin Pioneer VSX serisi) dahili internet radyosu 
 - Tek dokunuşla istasyon çalma, durdurma, ses açma ve kısma
 - İstasyon arama ([radio-browser.info](https://www.radio-browser.info)), "Sadece Türkiye" filtresiyle
 - Yayın adresiyle elle ekleme; eklemeden önce yayın ffprobe ile test edilir
-- HTTPS, AAC/AAC+, HLS (m3u8) ve MP3 yayınlar alıcının anlayacağı MP3'e çevrilir
+- HTTPS, AAC/AAC+, HLS (m3u8) ve MP3 yayınların hepsi çalar
+- Kayıpsız ses: yayın alıcıya FLAC olarak gönderilir, ikinci kez sıkıştırılmaz (istenirse WAV ya da MP3 320)
+- 3 bantlı ekolayzer (bas, orta, tiz) ve hazır ayarlar (Bas+, Vokal, Pop, Jazz, Rock, Gece)
+- Varsayılan istasyonlar için bulunabilen en yüksek kaliteli yayınlar; aramada sonuçlar kaliteye göre sıralanır
 - İstasyon listesi bir JSON dosyasında saklanır
 - Pioneer alıcılarda (IP kontrol portu 8102) istasyon seçilince alıcı kendiliğinden açılır ve ses tuşları alıcının sesini ayarlar. Diğer markalarda bu kısım sessizce atlanır.
 
@@ -45,6 +48,7 @@ Sürekli çalışması için örnek systemd servis dosyası: [`radyo-kumandasi.s
 | `AMP_UPNP_PORT` | `8080` | Alıcının DLNA kontrol portu |
 | `RADYO_PORT` | `8090` | Web arayüzünün portu |
 | `RADYO_DATA` | `~/.config/radyo-kumandasi/stations.json` | İstasyon listesinin dosyası |
+| `RADYO_FORMAT` | `flac` | Alıcıya gönderilen format: `flac`, `wav` ya da `mp3` (320 kbps) |
 
 ## Güvenlik
 
@@ -54,7 +58,7 @@ Uygulamada şifre yoktur. Yalnızca ev ağınızda kullanın, internete açmayı
 
 ## English
 
-Old network receivers (e.g. Pioneer VSX) lost their built-in internet radio when vTuner shut down, and many stations now stream in formats these devices cannot decode (HTTPS, AAC+, HLS). This small Rust server runs on an always-on Linux box, transcodes any stream to plain MP3 with ffmpeg and hands it to the receiver over DLNA/UPnP. A phone-friendly web page lets you play, stop, change volume, search stations (radio-browser.info) and add or remove them.
+Old network receivers (e.g. Pioneer VSX) lost their built-in internet radio when vTuner shut down, and many stations now stream in formats these devices cannot decode (HTTPS, AAC+, HLS). This small Rust server runs on an always-on Linux box, decodes any stream with ffmpeg and hands it to the receiver over DLNA/UPnP as lossless FLAC (WAV or MP3 320 optional), with a 3-band equalizer. A phone-friendly web page lets you play, stop, change volume, search stations (radio-browser.info) and add or remove them.
 
 ```sh
 cargo build --release
