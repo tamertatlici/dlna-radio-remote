@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Radyo">
+<meta name="theme-color" content="#111111">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg">
+<title>Radyo</title>
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+body{font-family:-apple-system,system-ui,sans-serif;background:#111;color:#eee;margin:0 auto;padding:max(16px,env(safe-area-inset-top)) 16px 90px;max-width:560px}
+header{display:flex;align-items:center;justify-content:space-between}
+h1{font-size:28px;margin:8px 0}
+h2{font-size:18px;margin:30px 0 10px;color:#bbb}
+button{font:inherit;color:#eee;border:0;border-radius:12px;background:#2a2a2a;padding:16px;cursor:pointer}
+button:disabled{opacity:.5}
+.link{background:none;color:#7fd;padding:8px}
+.now{color:#7fd;min-height:24px;margin:4px 0 12px}
+.row{display:flex;gap:8px;margin:8px 0}
+.st{flex:1;text-align:left;font-size:19px}
+.st.on{background:#1f6f5f}
+.del{background:#6a2a2a}
+.ctl{display:flex;gap:8px;align-items:center;margin-top:18px}
+.ctl button{flex:1;font-size:18px}
+#vol{min-width:84px;text-align:center;color:#aaa;font-size:15px}
+.stop{width:100%;margin-top:8px;background:#6a2a2a;font-size:18px}
+form{display:flex;gap:8px}
+input[type=text],input[type=url]{flex:1;min-width:0;font:inherit;padding:14px;border-radius:12px;border:1px solid #333;background:#1b1b1b;color:#eee}
+.chk{display:flex;gap:8px;align-items:center;color:#aaa;margin:10px 0}
+.res{display:flex;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid #222}
+.info{flex:1;min-width:0}
+.info .n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.muted{color:#888;font-size:14px}
+.add{background:#1f6f5f;padding:12px 16px}
+details{margin-top:18px}
+summary{color:#7fd;padding:8px 0}
+#mf{flex-direction:column}
+#toast{position:fixed;left:16px;right:16px;bottom:24px;max-width:528px;margin:auto;background:#1f6f5f;padding:14px;border-radius:12px;opacity:0;transition:opacity .3s;pointer-events:none}
+#toast.show{opacity:1}
+#toast.err{background:#8a2a2a}
+</style>
+</head>
+<body>
+<header><h1>Radyo</h1><button id="edit" class="link" onclick="toggleEdit()">Düzenle</button></header>
+<div id="now" class="now"></div>
+<div id="list"></div>
+<div class="ctl"><button onclick="vol('down')">Ses −</button><span id="vol"></span><button onclick="vol('up')">Ses +</button></div>
+<button class="stop" onclick="stopPlay()">Durdur</button>
+
+<h2>İstasyon ekle</h2>
+<form onsubmit="search(event)"><input id="q" type="text" placeholder="İstasyon adı, ör. Kral FM" autocomplete="off"><button>Ara</button></form>
+<label class="chk"><input id="tr" type="checkbox" checked> Sadece Türkiye</label>
+<div id="results"></div>
+<details><summary>Yayın adresiyle ekle</summary>
+<form id="mf" onsubmit="manual(event)">
+<input id="mname" type="text" placeholder="İstasyon adı">
+<input id="murl" type="url" placeholder="http://..." autocapitalize="off" autocorrect="off">
+<button id="madd">Ekle</button>
+</form></details>
+<div id="toast"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+let stations = [], status = {}, editing = false;
+
+function toast(msg, err) {
+  const t = $('#toast'); t.textContent = msg; t.className = 'show' + (err ? ' err' : '');
+  clearTimeout(toast.h); toast.h = setTimeout(() => t.className = '', 3500);
+}
+async function api(method, url, body) {
+  const r = await fetch(url, {method, headers: body ? {'Content-Type': 'application/json'} : {}, body: body ? JSON.stringify(body) : undefined});
+  let data = null; try { data = await r.json(); } catch (e) {}
+  if (!r.ok) throw new Error((data && data.error) || 'Bir hata oluştu');
+  return data;
+}
+function render() {
+  const list = $('#list'); list.innerHTML = '';
+  stations.forEach(st => {
+    const row = document.createElement('div'); row.className = 'row';
+    const b = document.createElement('button');
+    b.className = 'st' + (status.playing && status.id === st.id ? ' on' : '');
+    b.textContent = st.name; b.onclick = () => play(st);
+    row.appendChild(b);
+    if (editing) {
+      const d = document.createElement('button'); d.className = 'del'; d.textContent = 'Sil';
+      d.onclick = () => del(st); row.appendChild(d);
+    }
+    list.appendChild(row);
+  });
+  if (!stations.length) list.innerHTML = '<div class="muted">Liste boş. Aşağıdan istasyon ekleyin.</div>';
+  $('#edit').textContent = editing ? 'Bitti' : 'Düzenle';
+}
+function renderStatus() {
+  $('#now').textContent = status.playing ? ('Çalıyor: ' + status.station) : (status.power === false ? 'Alıcı kapalı' : 'Durduruldu');
+  $('#vol').textContent = status.volume_db != null ? status.volume_db.toFixed(1) + ' dB' : '';
+  render();
+}
+async function load() { try { stations = await api('GET', '/api/stations'); render(); } catch (e) { toast(e.message, true); } }
+async function refresh() { try { status = await api('GET', '/api/status'); renderStatus(); } catch (e) {} }
+function toggleEdit() { editing = !editing; render(); }
+async function play(st) {
+  $('#now').textContent = st.name + ' açılıyor...';
+  try { await api('POST', '/api/play/' + st.id); } catch (e) { toast(e.message, true); }
+  refresh();
+}
+async function stopPlay() { try { await api('POST', '/api/stop'); } catch (e) { toast(e.message, true); } refresh(); }
+async function vol(d) { try { await api('POST', '/api/vol/' + d); } catch (e) {} setTimeout(refresh, 300); }
+async function del(st) {
+  if (!confirm(st.name + ' silinsin mi?')) return;
+  try { await api('DELETE', '/api/stations/' + st.id); await load(); toast(st.name + ' silindi'); }
+  catch (e) { toast(e.message, true); }
+}
+async function addStation(name, url, btn) {
+  const label = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = 'Deneniyor...'; }
+  try {
+    const st = await api('POST', '/api/stations', {name, url});
+    await load(); toast(st.name + ' eklendi');
+    if (btn) btn.textContent = 'Eklendi';
+    return true;
+  } catch (e) {
+    toast(e.message, true);
+    if (btn) { btn.disabled = false; btn.textContent = label; }
+    return false;
+  }
+}
+async function search(ev) {
+  ev.preventDefault();
+  const q = $('#q').value.trim(); if (q.length < 2) return;
+  const res = $('#results'); res.innerHTML = '<div class="muted">Aranıyor...</div>';
+  const country = $('#tr').checked ? '&country=TR' : '';
+  try {
+    const items = await api('GET', '/api/search?q=' + encodeURIComponent(q) + country);
+    res.innerHTML = '';
+    if (!items.length) { res.innerHTML = '<div class="muted">Sonuç bulunamadı</div>'; return; }
+    items.forEach(it => {
+      const row = document.createElement('div'); row.className = 'res';
+      const info = document.createElement('div'); info.className = 'info';
+      const n = document.createElement('div'); n.className = 'n'; n.textContent = it.name;
+      const m = document.createElement('div'); m.className = 'muted';
+      m.textContent = [it.country, it.codec, it.bitrate ? it.bitrate + ' kbps' : ''].filter(Boolean).join(' · ');
+      info.append(n, m);
+      const add = document.createElement('button'); add.className = 'add'; add.textContent = 'Ekle';
+      add.onclick = () => addStation(it.name, it.url, add);
+      row.append(info, add); res.appendChild(row);
+    });
+  } catch (e) { res.innerHTML = ''; toast(e.message, true); }
+}
+async function manual(ev) {
+  ev.preventDefault();
+  const ok = await addStation($('#mname').value.trim(), $('#murl').value.trim(), $('#madd'));
+  if (ok) { $('#mname').value = ''; $('#murl').value = ''; $('#madd').disabled = false; $('#madd').textContent = 'Ekle'; }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+load(); refresh(); setInterval(refresh, 5000);
+</script>
+</body>
+</html>

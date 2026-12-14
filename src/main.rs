@@ -1,0 +1,635 @@
+//! Radyo Kumandasi / DLNA Radio Remote
+//!
+//! Plays any internet radio stream on an old DLNA/UPnP receiver (e.g. Pioneer VSX)
+//! by transcoding it to plain MP3 with ffmpeg and handing the receiver a local URL.
+//! Serves a mobile web page to pick, add (search radio-browser.info) and remove stations.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
+use std::env;
+use std::fs;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+const INDEX_HTML: &str = include_str!("index.html");
+const ICON_SVG: &str = include_str!("icon.svg");
+const MANIFEST: &str = r##"{"name":"Radyo Kumandası","short_name":"Radyo","start_url":"/","display":"standalone","background_color":"#111111","theme_color":"#111111","icons":[{"src":"/icon.svg","sizes":"any","type":"image/svg+xml"}]}"##;
+const PROTOCOLS: &str = "http,https,tcp,tls,crypto";
+
+const DEFAULT_STATIONS: [(&str, &str); 6] = [
+    ("Joy FM", "http://playerservices.streamtheworld.com/api/livestream-redirect/JOY_FM.mp3"),
+    ("Radyo Fenomen", "https://live.radyofenomen.com/fenomen/128/icecast.audio"),
+    ("Radyo Voyage", "http://voyagewmp.radyotvonline.com/;stream.mp3"),
+    ("Power Smooth Jazz", "https://listen.powerapp.com.tr/powersmoothjazz/mpeg/icecast.audio"),
+    ("Power Smooth", "https://listen.powerapp.com.tr/powersmooth/mpeg/icecast.audio"),
+    ("Power Pop", "https://listen.powerapp.com.tr/powerpop/mpeg/icecast.audio"),
+];
+
+#[derive(Serialize, Deserialize, Clone)]
+struct Station {
+    id: u32,
+    name: String,
+    url: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Store {
+    next_id: u32,
+    stations: Vec<Station>,
+}
+
+impl Store {
+    fn defaults() -> Self {
+        let stations: Vec<Station> = DEFAULT_STATIONS
+            .iter()
+            .enumerate()
+            .map(|(i, (n, u))| Station { id: i as u32 + 1, name: n.to_string(), url: u.to_string() })
+            .collect();
+        Store { next_id: stations.len() as u32 + 1, stations }
+    }
+}
+
+struct App {
+    store: Mutex<Store>,
+    playing: Mutex<Option<u32>>,
+    op: Mutex<()>,
+    data_path: PathBuf,
+    amp_host: String,
+    port: u16,
+}
+
+impl App {
+    fn save(&self) {
+        let text = match serde_json::to_string_pretty(&*self.store.lock().unwrap()) {
+            Ok(t) => t,
+            Err(_) => return,
+        };
+        let tmp = self.data_path.with_extension("json.tmp");
+        if fs::write(&tmp, text).is_ok() {
+            let _ = fs::rename(&tmp, &self.data_path);
+        }
+    }
+    fn station(&self, id: u32) -> Option<Station> {
+        self.store.lock().unwrap().stations.iter().find(|s| s.id == id).cloned()
+    }
+    fn stations(&self) -> Vec<Station> {
+        self.store.lock().unwrap().stations.clone()
+    }
+}
+
+// ---------------------------------------------------------------- HTTP helpers
+
+struct Request {
+    method: String,
+    path: String,
+    query: HashMap<String, String>,
+    body: Vec<u8>,
+}
+
+fn read_request(stream: &TcpStream) -> Option<Request> {
+    let mut reader = BufReader::new(stream.try_clone().ok()?);
+    let mut line = String::new();
+    if reader.read_line(&mut line).ok()? == 0 {
+        return None;
+    }
+    let mut parts = line.split_whitespace();
+    let method = parts.next()?.to_string();
+    let target = parts.next()?.to_string();
+    let mut content_length = 0usize;
+    for _ in 0..100 {
+        let mut h = String::new();
+        if reader.read_line(&mut h).ok()? == 0 {
+            break;
+        }
+        let h = h.trim_end();
+        if h.is_empty() {
+            break;
+        }
+        if let Some((k, v)) = h.split_once(':') {
+            if k.trim().eq_ignore_ascii_case("content-length") {
+                content_length = v.trim().parse().unwrap_or(0);
+            }
+        }
+    }
+    let mut body = vec![0u8; content_length.min(64 * 1024)];
+    reader.read_exact(&mut body).ok()?;
+    let (path, qs) = match target.split_once('?') {
+        Some((p, q)) => (p.to_string(), q.to_string()),
+        None => (target.clone(), String::new()),
+    };
+    Some(Request { method, path, query: parse_query(&qs), body })
+}
+
+fn parse_query(qs: &str) -> HashMap<String, String> {
+    qs.split('&')
+        .filter(|p| !p.is_empty())
+        .map(|p| {
+            let (k, v) = p.split_once('=').unwrap_or((p, ""));
+            (percent_decode(k), percent_decode(v))
+        })
+        .collect()
+}
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'+' {
+            out.push(b' ');
+            i += 1;
+        } else if b[i] == b'%' && i + 2 < b.len() {
+            match std::str::from_utf8(&b[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok()) {
+                Some(v) => {
+                    out.push(v);
+                    i += 3;
+                }
+                None => {
+                    out.push(b'%');
+                    i += 1;
+                }
+            }
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn percent_encode(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            _ => format!("%{:02X}", b),
+        })
+        .collect()
+}
+
+fn respond(s: &mut TcpStream, code: u16, ctype: &str, body: &[u8]) {
+    let reason = match code {
+        200 => "OK",
+        400 => "Bad Request",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        502 => "Bad Gateway",
+        _ => "Error",
+    };
+    let head = format!(
+        "HTTP/1.1 {code} {reason}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    let _ = s.write_all(head.as_bytes());
+    let _ = s.write_all(body);
+    let _ = s.flush();
+}
+
+fn json_resp(s: &mut TcpStream, code: u16, v: &Value) {
+    respond(s, code, "application/json; charset=utf-8", v.to_string().as_bytes());
+}
+
+fn json_err(s: &mut TcpStream, code: u16, msg: &str) {
+    json_resp(s, code, &json!({ "error": msg }));
+}
+
+fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&apos;")
+}
+
+fn ascii_only(s: &str) -> String {
+    s.chars()
+        .filter_map(|c| match c {
+            'ç' => Some('c'),
+            'Ç' => Some('C'),
+            'ğ' => Some('g'),
+            'Ğ' => Some('G'),
+            'ı' => Some('i'),
+            'İ' => Some('I'),
+            'ö' => Some('o'),
+            'Ö' => Some('O'),
+            'ş' => Some('s'),
+            'Ş' => Some('S'),
+            'ü' => Some('u'),
+            'Ü' => Some('U'),
+            c if c.is_ascii() && !c.is_ascii_control() => Some(c),
+            _ => None,
+        })
+        .collect()
+}
+
+fn connect(host: &str, port: u16, secs: u64) -> Option<TcpStream> {
+    let addr = (host, port).to_socket_addrs().ok()?.next()?;
+    TcpStream::connect_timeout(&addr, Duration::from_secs(secs)).ok()
+}
+
+// ---------------------------------------------------------------- receiver control
+
+/// Pioneer IP control (port 8102). Silently ignored on receivers without it.
+fn amp_send(host: &str, cmds: &[&str]) {
+    if let Some(mut s) = connect(host, 8102, 3) {
+        for c in cmds {
+            let _ = s.write_all(format!("{c}\r\n").as_bytes());
+            thread::sleep(Duration::from_millis(350));
+        }
+    }
+}
+
+struct AmpStatus {
+    power_on: Option<bool>,
+    input: Option<String>,
+    vol_db: Option<f32>,
+}
+
+fn has_line(data: &[u8], prefix: &str) -> bool {
+    String::from_utf8_lossy(data).split(['\r', '\n']).any(|l| l.trim().starts_with(prefix))
+}
+
+fn amp_status(host: &str) -> AmpStatus {
+    let mut st = AmpStatus { power_on: None, input: None, vol_db: None };
+    let mut s = match connect(host, 8102, 2) {
+        Some(s) => s,
+        None => return st,
+    };
+    let _ = s.set_read_timeout(Some(Duration::from_millis(300)));
+    let mut data = Vec::new();
+    let mut buf = [0u8; 4096];
+    for (q, expect) in [("?P\r\n", "PWR"), ("?F\r\n", "FN"), ("?V\r\n", "VOL")] {
+        let _ = s.write_all(q.as_bytes());
+        let until = Instant::now() + Duration::from_millis(900);
+        while Instant::now() < until {
+            if let Ok(n) = s.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                data.extend_from_slice(&buf[..n]);
+                if has_line(&data, expect) {
+                    break;
+                }
+            }
+        }
+    }
+    for line in String::from_utf8_lossy(&data).split(['\r', '\n']) {
+        let line = line.trim();
+        if let Some(v) = line.strip_prefix("PWR") {
+            st.power_on = Some(v == "0");
+        } else if let Some(v) = line.strip_prefix("FN") {
+            st.input = Some(v.to_string());
+        } else if let Some(v) = line.strip_prefix("VOL") {
+            if let Ok(n) = v.parse::<i32>() {
+                st.vol_db = Some((n - 161) as f32 / 2.0);
+            }
+        }
+    }
+    st
+}
+
+/// UPnP AVTransport SOAP call. Returns true on HTTP 200.
+fn upnp(host: &str, port: u16, action: &str, args: &str) -> bool {
+    let body = format!(
+        r##"<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:{action} xmlns:u="urn:schemas-upnp-org:service:AVTransport:1">{args}</u:{action}></s:Body></s:Envelope>"##
+    );
+    let mut s = match connect(host, port, 4) {
+        Some(s) => s,
+        None => return false,
+    };
+    let _ = s.set_read_timeout(Some(Duration::from_secs(10)));
+    let req = format!(
+        "POST /AVTransport/ctrl HTTP/1.1\r\nHost: {host}:{port}\r\nContent-Type: text/xml; charset=\"utf-8\"\r\nSOAPACTION: \"urn:schemas-upnp-org:service:AVTransport:1#{action}\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    if s.write_all(req.as_bytes()).is_err() {
+        return false;
+    }
+    let mut buf = [0u8; 256];
+    match s.read(&mut buf) {
+        Ok(n) if n > 12 => {
+            let head = String::from_utf8_lossy(&buf[..n]);
+            head.starts_with("HTTP/1.1 200") || head.starts_with("HTTP/1.0 200")
+        }
+        _ => false,
+    }
+}
+
+fn upnp_port() -> u16 {
+    env::var("AMP_UPNP_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8080)
+}
+
+fn local_ip_towards(host: &str) -> String {
+    UdpSocket::bind("0.0.0.0:0")
+        .and_then(|s| {
+            s.connect((host, 9))?;
+            s.local_addr()
+        })
+        .map(|a| a.ip().to_string())
+        .unwrap_or_else(|_| "127.0.0.1".to_string())
+}
+
+fn play(app: &App, id: u32) -> Result<String, String> {
+    let _guard = app.op.lock().unwrap();
+    let st = app.station(id).ok_or("İstasyon bulunamadı")?;
+    let url = format!("http://{}:{}/s/{}.mp3", local_ip_towards(&app.amp_host), app.port, id);
+    let didl = format!(
+        r##"<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"><item id="1" parentID="0" restricted="1"><dc:title>{}</dc:title><upnp:class>object.item.audioItem.audioBroadcast</upnp:class><res protocolInfo="http-get:*:audio/mpeg:*">{}</res></item></DIDL-Lite>"##,
+        xml_escape(&st.name),
+        xml_escape(&url)
+    );
+    amp_send(&app.amp_host, &["PO"]);
+    let args = format!(
+        "<InstanceID>0</InstanceID><CurrentURI>{}</CurrentURI><CurrentURIMetaData>{}</CurrentURIMetaData>",
+        xml_escape(&url),
+        xml_escape(&didl)
+    );
+    let port = upnp_port();
+    let mut ok = false;
+    for _ in 0..10 {
+        if upnp(&app.amp_host, port, "SetAVTransportURI", &args) {
+            ok = true;
+            break;
+        }
+        thread::sleep(Duration::from_secs(2));
+    }
+    if !ok {
+        return Err("Alıcıya ulaşılamadı".into());
+    }
+    upnp(&app.amp_host, port, "Play", "<InstanceID>0</InstanceID><Speed>1</Speed>");
+    *app.playing.lock().unwrap() = Some(id);
+    Ok(st.name)
+}
+
+fn stop(app: &App) {
+    let _guard = app.op.lock().unwrap();
+    upnp(&app.amp_host, upnp_port(), "Stop", "<InstanceID>0</InstanceID>");
+    *app.playing.lock().unwrap() = None;
+}
+
+fn status_json(app: &App) -> Value {
+    let amp = amp_status(&app.amp_host);
+    let mut id = *app.playing.lock().unwrap();
+    let switched_away = amp.input.as_deref().map_or(false, |i| i != "47");
+    if amp.power_on == Some(false) || switched_away {
+        *app.playing.lock().unwrap() = None;
+        id = None;
+    }
+    let name = id.and_then(|i| app.station(i)).map(|s| s.name);
+    json!({
+        "playing": name.is_some(),
+        "id": id,
+        "station": name,
+        "power": amp.power_on,
+        "volume_db": amp.vol_db,
+    })
+}
+
+// ---------------------------------------------------------------- stations
+
+fn valid_url(u: &str) -> bool {
+    (u.starts_with("http://") || u.starts_with("https://")) && u.len() < 2000 && !u.chars().any(char::is_whitespace)
+}
+
+fn probe_audio(url: &str) -> bool {
+    Command::new("timeout")
+        .args(["15", "ffprobe", "-v", "error", "-protocol_whitelist", PROTOCOLS, "-show_entries", "stream=codec_type", "-of", "csv=p=0", url])
+        .stdin(Stdio::null())
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).contains("audio"))
+        .unwrap_or(false)
+}
+
+#[derive(Deserialize)]
+struct NewStation {
+    name: String,
+    url: String,
+}
+
+fn add_station(app: &App, s: &mut TcpStream, body: &[u8]) {
+    let ns: NewStation = match serde_json::from_slice(body) {
+        Ok(v) => v,
+        Err(_) => return json_err(s, 400, "Geçersiz istek"),
+    };
+    let name: String = ns.name.trim().chars().take(60).collect();
+    let url = ns.url.trim().to_string();
+    if name.is_empty() {
+        return json_err(s, 400, "İstasyon adı boş olamaz");
+    }
+    if !valid_url(&url) {
+        return json_err(s, 400, "Yayın adresi http:// veya https:// ile başlamalı");
+    }
+    if app.stations().iter().any(|x| x.url == url) {
+        return json_err(s, 400, "Bu istasyon zaten listede");
+    }
+    if !probe_audio(&url) {
+        return json_err(s, 400, "Bu adresten ses alınamadı, adresi kontrol edin");
+    }
+    let st = {
+        let mut store = app.store.lock().unwrap();
+        let st = Station { id: store.next_id, name, url };
+        store.next_id += 1;
+        store.stations.push(st.clone());
+        st
+    };
+    app.save();
+    json_resp(s, 200, &json!(st));
+}
+
+fn delete_station(app: &App, s: &mut TcpStream, id: u32) {
+    let removed = {
+        let mut store = app.store.lock().unwrap();
+        let before = store.stations.len();
+        store.stations.retain(|x| x.id != id);
+        before != store.stations.len()
+    };
+    if !removed {
+        return json_err(s, 404, "İstasyon bulunamadı");
+    }
+    app.save();
+    json_resp(s, 200, &json!({ "ok": true }));
+}
+
+fn search(q: &str, country: Option<&str>) -> Vec<Value> {
+    let mut extra = String::new();
+    if let Some(c) = country {
+        extra = format!("&countrycode={}", percent_encode(c));
+    }
+    for host in ["de1", "nl1", "at1"] {
+        let url = format!(
+            "https://{host}.api.radio-browser.info/json/stations/search?name={}{extra}&hidebroken=true&order=clickcount&reverse=true&limit=25",
+            percent_encode(q)
+        );
+        let out = match Command::new("curl").args(["-s", "-m", "12", "-A", "radyo-kumandasi/0.1", &url]).output() {
+            Ok(o) => o,
+            Err(_) => continue,
+        };
+        if let Ok(Value::Array(arr)) = serde_json::from_slice::<Value>(&out.stdout) {
+            let mut seen = HashSet::new();
+            return arr
+                .iter()
+                .filter_map(|s| {
+                    let url = s["url_resolved"].as_str().filter(|u| !u.is_empty()).or(s["url"].as_str())?.to_string();
+                    if !valid_url(&url) || !seen.insert(url.clone()) {
+                        return None;
+                    }
+                    Some(json!({
+                        "name": s["name"].as_str().unwrap_or("").trim(),
+                        "url": url,
+                        "codec": s["codec"],
+                        "bitrate": s["bitrate"],
+                        "country": s["countrycode"],
+                    }))
+                })
+                .collect();
+        }
+    }
+    Vec::new()
+}
+
+// ---------------------------------------------------------------- streaming
+
+fn serve_stream(app: &App, mut s: TcpStream, id: u32, head_only: bool) {
+    let st = match app.station(id) {
+        Some(x) => x,
+        None => return respond(&mut s, 404, "text/plain", b"not found"),
+    };
+    let head = format!(
+        "HTTP/1.0 200 OK\r\nContent-Type: audio/mpeg\r\nCache-Control: no-cache\r\nicy-name: {}\r\nConnection: close\r\n\r\n",
+        ascii_only(&st.name)
+    );
+    if s.write_all(head.as_bytes()).is_err() || head_only {
+        return;
+    }
+    let _ = s.set_write_timeout(Some(Duration::from_secs(30)));
+    let child = Command::new("ffmpeg")
+        .args([
+            "-nostdin", "-loglevel", "error", "-protocol_whitelist", PROTOCOLS, "-reconnect", "1", "-reconnect_streamed", "1",
+            "-reconnect_delay_max", "10", "-i", &st.url, "-vn", "-ac", "2", "-ar", "44100", "-c:a", "libmp3lame", "-b:a", "192k",
+            "-f", "mp3", "pipe:1",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn();
+    let mut child = match child {
+        Ok(c) => c,
+        Err(_) => return,
+    };
+    if let Some(mut out) = child.stdout.take() {
+        let mut buf = [0u8; 8192];
+        loop {
+            match out.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    if s.write_all(&buf[..n]).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+// ---------------------------------------------------------------- routing
+
+fn handle(app: Arc<App>, mut s: TcpStream) {
+    let _ = s.set_read_timeout(Some(Duration::from_secs(15)));
+    let req = match read_request(&s) {
+        Some(r) => r,
+        None => return,
+    };
+    let m = req.method.as_str();
+    let p = req.path.as_str();
+
+    if let Some(rest) = p.strip_prefix("/s/") {
+        return match (m, rest.trim_end_matches(".mp3").parse::<u32>().ok()) {
+            ("GET", Some(id)) => serve_stream(&app, s, id, false),
+            ("HEAD", Some(id)) => serve_stream(&app, s, id, true),
+            _ => respond(&mut s, 404, "text/plain", b"not found"),
+        };
+    }
+    match (m, p) {
+        ("GET", "/") | ("GET", "/index.html") => respond(&mut s, 200, "text/html; charset=utf-8", INDEX_HTML.as_bytes()),
+        ("GET", "/icon.svg") => respond(&mut s, 200, "image/svg+xml", ICON_SVG.as_bytes()),
+        ("GET", "/manifest.webmanifest") => respond(&mut s, 200, "application/manifest+json", MANIFEST.as_bytes()),
+        ("GET", "/api/stations") => json_resp(&mut s, 200, &json!(app.stations())),
+        ("GET", "/api/status") => json_resp(&mut s, 200, &status_json(&app)),
+        ("GET", "/api/search") => {
+            let q = req.query.get("q").map(|v| v.trim().to_string()).unwrap_or_default();
+            if q.chars().count() < 2 {
+                return json_err(&mut s, 400, "En az 2 harf yazın");
+            }
+            let country = req.query.get("country").map(|c| c.trim()).filter(|c| c.len() == 2);
+            json_resp(&mut s, 200, &json!(search(&q, country)));
+        }
+        ("POST", "/api/stations") => add_station(&app, &mut s, &req.body),
+        ("POST", "/api/stop") => {
+            stop(&app);
+            json_resp(&mut s, 200, &json!({ "ok": true }));
+        }
+        ("POST", "/api/vol/up") => {
+            amp_send(&app.amp_host, &["VU", "VU", "VU", "VU"]);
+            json_resp(&mut s, 200, &json!({ "ok": true }));
+        }
+        ("POST", "/api/vol/down") => {
+            amp_send(&app.amp_host, &["VD", "VD", "VD", "VD"]);
+            json_resp(&mut s, 200, &json!({ "ok": true }));
+        }
+        _ => {
+            if let Some(id) = p.strip_prefix("/api/play/").and_then(|x| x.parse::<u32>().ok()) {
+                if m != "POST" {
+                    return json_err(&mut s, 405, "Yöntem desteklenmiyor");
+                }
+                return match play(&app, id) {
+                    Ok(name) => json_resp(&mut s, 200, &json!({ "ok": true, "station": name })),
+                    Err(e) => json_err(&mut s, 502, &e),
+                };
+            }
+            if let Some(id) = p.strip_prefix("/api/stations/").and_then(|x| x.parse::<u32>().ok()) {
+                if m != "DELETE" {
+                    return json_err(&mut s, 405, "Yöntem desteklenmiyor");
+                }
+                return delete_station(&app, &mut s, id);
+            }
+            respond(&mut s, 404, "text/plain; charset=utf-8", b"Not found");
+        }
+    }
+}
+
+fn main() {
+    let amp_host = match env::var("AMP_HOST") {
+        Ok(h) if !h.trim().is_empty() => h.trim().to_string(),
+        _ => {
+            eprintln!("AMP_HOST ortam değişkeni gerekli (alıcının IP adresi), ör: AMP_HOST=192.168.1.50");
+            std::process::exit(2);
+        }
+    };
+    let port: u16 = env::var("RADYO_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8090);
+    let data_path = env::var("RADYO_DATA").map(PathBuf::from).unwrap_or_else(|_| {
+        let home = env::var("HOME").unwrap_or_else(|_| ".".into());
+        PathBuf::from(home).join(".config").join("radyo-kumandasi").join("stations.json")
+    });
+    if let Some(dir) = data_path.parent() {
+        let _ = fs::create_dir_all(dir);
+    }
+    let store = fs::read_to_string(&data_path)
+        .ok()
+        .and_then(|t| serde_json::from_str::<Store>(&t).ok())
+        .unwrap_or_else(Store::defaults);
+    let app = Arc::new(App { store: Mutex::new(store), playing: Mutex::new(None), op: Mutex::new(()), data_path, amp_host, port });
+    app.save();
+
+    let listener = TcpListener::bind(("0.0.0.0", port)).unwrap_or_else(|e| {
+        eprintln!("Port {port} açılamadı: {e}");
+        std::process::exit(1);
+    });
+    eprintln!("Radyo Kumandası çalışıyor: http://<bu-bilgisayarın-ip-adresi>:{port}  (alıcı: {})", app.amp_host);
+    for conn in listener.incoming().flatten() {
+        let app = app.clone();
+        thread::spawn(move || handle(app, conn));
+    }
+}
