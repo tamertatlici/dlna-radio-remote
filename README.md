@@ -16,6 +16,8 @@ Eski ağ alıcılarında (örneğin Pioneer VSX serisi) dahili internet radyosu 
 - Kayıpsız ses: yayın alıcıya FLAC olarak gönderilir, ikinci kez sıkıştırılmaz (istenirse WAV ya da MP3 320)
 - 3 bantlı ekolayzer (bas, orta, tiz) ve hazır ayarlar (Bas+, Vokal, Pop, Jazz, Rock, Gece)
 - Varsayılan istasyonlar için bulunabilen en yüksek kaliteli yayınlar; aramada sonuçlar kaliteye göre sıralanır
+- Yayın koparsa ya da takılırsa aynı istasyon kendiliğinden yeniden başlatılır (artan bekleme süreleriyle)
+- Bilgisayar ya da servis yeniden başlarsa, alıcı hâlâ açıksa çalan istasyon kaldığı yerden devam eder
 - İstasyon listesi bir JSON dosyasında saklanır
 - Pioneer alıcılarda (IP kontrol portu 8102) istasyon seçilince alıcı kendiliğinden açılır ve ses tuşları alıcının sesini ayarlar. Diğer markalarda bu kısım sessizce atlanır.
 
@@ -58,7 +60,7 @@ Uygulamada şifre yoktur. Yalnızca ev ağınızda kullanın, internete açmayı
 
 ## English
 
-Old network receivers (e.g. Pioneer VSX) lost their built-in internet radio when vTuner shut down, and many stations now stream in formats these devices cannot decode (HTTPS, AAC+, HLS). This small Rust server runs on an always-on Linux box, decodes any stream with ffmpeg and hands it to the receiver over DLNA/UPnP as lossless FLAC (WAV or MP3 320 optional), with a 3-band equalizer. A phone-friendly web page lets you play, stop, change volume, search stations (radio-browser.info) and add or remove them.
+Old network receivers (e.g. Pioneer VSX) lost their built-in internet radio when vTuner shut down, and many stations now stream in formats these devices cannot decode (HTTPS, AAC+, HLS). This small Rust server runs on an always-on Linux box, decodes any stream with ffmpeg and hands it to the receiver over DLNA/UPnP as lossless FLAC (WAV or MP3 320 optional), with a 3-band equalizer. Dropped or frozen streams restart on their own, and playback resumes after a restart. A phone-friendly web page lets you play, stop, change volume, search stations (radio-browser.info) and add or remove them.
 
 ```sh
 cargo build --release
