@@ -1,19 +1,19 @@
 <!doctype html>
-<html lang="tr">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Radyo">
+<meta name="apple-mobile-web-app-title" content="Radio">
 <meta name="theme-color" content="#111111">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon.svg">
-<title>Radyo</title>
+<title>Radio</title>
 <style>
 :root{color-scheme:dark}
 *{box-sizing:border-box}
-body{font-family:-apple-system,system-ui,sans-serif;background:#111;color:#eee;margin:0 auto;padding:max(16px,env(safe-area-inset-top)) 16px 90px;max-width:560px}
+body{font-family:-apple-system,system-ui,sans-serif;background:#111;color:#eee;margin:0 auto;padding:max(16px,env(safe-area-inset-top)) 16px 90px;max-width:640px}
 header{display:flex;align-items:center;justify-content:space-between}
 h1{font-size:28px;margin:8px 0}
 h2{font-size:18px;margin:30px 0 10px;color:#bbb}
@@ -21,12 +21,21 @@ button{font:inherit;color:#eee;border:0;border-radius:12px;background:#2a2a2a;pa
 button:disabled{opacity:.5}
 .link{background:none;color:#7fd;padding:8px}
 .now{color:#7fd;min-height:24px;margin:4px 0 2px}
-.fmt{color:#888;font-size:14px;min-height:18px;margin-bottom:10px}
-.row{display:flex;gap:8px;margin:8px 0}
-.st{flex:1;text-align:left;font-size:19px}
-.st.on{background:#1f6f5f}
-.st.wait{background:#2d4a44}
-.del{background:#6a2a2a}
+.fmt{color:#888;font-size:14px;min-height:18px;margin-bottom:12px}
+#list{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}
+@media (min-width:520px){#list{grid-template-columns:repeat(3,1fr)}}
+.tile{position:relative;display:flex;flex-direction:column;align-items:stretch;padding:0;background:#1d1d1d;border:3px solid #1d1d1d;border-radius:16px;overflow:hidden}
+.tile .art{aspect-ratio:1/1;display:flex;align-items:center;justify-content:center;padding:14px}
+.tile img{max-width:100%;max-height:100%;object-fit:contain;display:block}
+.tile .label{font-size:18px;text-align:center;padding:8px;line-height:1.25;word-break:break-word}
+.tile.on{border-color:#3fbfa5;box-shadow:0 0 18px rgba(63,191,165,.45)}
+.tile.on::after{content:"\25B6  Playing";position:absolute;left:8px;top:8px;background:#1f6f5f;color:#fff;font-size:12px;padding:3px 8px;border-radius:10px}
+.tile.wait{opacity:.55}
+.tile.wait::after{content:"Loading\2026";position:absolute;left:8px;top:8px;background:#333;font-size:12px;padding:3px 8px;border-radius:10px}
+.tile .name{font-size:14px;color:#aaa;text-align:center;padding:0 6px 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tools{display:flex;gap:6px;padding:0 8px 8px}
+.tools button{flex:1;padding:9px 4px;font-size:14px}
+.tools .del{background:#6a2a2a}
 .ctl{display:flex;gap:8px;align-items:center;margin-top:18px}
 .ctl button{flex:1;font-size:18px}
 #vol{min-width:84px;text-align:center;color:#aaa;font-size:15px}
@@ -35,7 +44,7 @@ button:disabled{opacity:.5}
 .presets button{padding:10px 14px;font-size:15px}
 .presets button.on{background:#1f6f5f}
 .band{display:flex;align-items:center;gap:12px;margin:10px 0}
-.band label{width:56px;color:#bbb}
+.band label{width:60px;color:#bbb}
 .band input{flex:1;accent-color:#3fbfa5}
 .band span{width:56px;text-align:right;color:#aaa;font-variant-numeric:tabular-nums}
 .apply{width:100%;background:#1f6f5f;margin-top:6px}
@@ -43,6 +52,7 @@ form{display:flex;gap:8px}
 input[type=text],input[type=url]{flex:1;min-width:0;font:inherit;padding:14px;border-radius:12px;border:1px solid #333;background:#1b1b1b;color:#eee}
 .chk{display:flex;gap:8px;align-items:center;color:#aaa;margin:10px 0}
 .res{display:flex;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid #222}
+.res img{width:44px;height:44px;object-fit:contain;background:#1d1d1d;border-radius:8px;flex:none}
 .info{flex:1;min-width:0}
 .info .n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .muted{color:#888;font-size:14px}
@@ -50,43 +60,44 @@ input[type=text],input[type=url]{flex:1;min-width:0;font:inherit;padding:14px;bo
 details{margin-top:18px}
 summary{color:#7fd;padding:8px 0}
 #mf{flex-direction:column}
-#toast{position:fixed;left:16px;right:16px;bottom:24px;max-width:528px;margin:auto;background:#1f6f5f;padding:14px;border-radius:12px;opacity:0;transition:opacity .3s;pointer-events:none}
+#toast{position:fixed;left:16px;right:16px;bottom:24px;max-width:608px;margin:auto;background:#1f6f5f;padding:14px;border-radius:12px;opacity:0;transition:opacity .3s;pointer-events:none}
 #toast.show{opacity:1}
 #toast.err{background:#8a2a2a}
 </style>
 </head>
 <body>
-<header><h1>Radyo</h1><button id="edit" class="link" onclick="toggleEdit()">Düzenle</button></header>
+<header><h1>Radio</h1><button id="edit" class="link" onclick="toggleEdit()">Edit</button></header>
 <div id="now" class="now"></div>
 <div id="fmt" class="fmt"></div>
 <div id="list"></div>
-<div class="ctl"><button onclick="vol('down')">Ses −</button><span id="vol"></span><button onclick="vol('up')">Ses +</button></div>
-<button class="stop" onclick="stopPlay()">Durdur</button>
+<div class="ctl"><button onclick="vol('down')" aria-label="Volume down">Vol −</button><span id="vol"></span><button onclick="vol('up')" aria-label="Volume up">Vol +</button></div>
+<button class="stop" onclick="stopPlay()">Stop</button>
 
-<h2>Ekolayzer</h2>
+<h2>Equalizer</h2>
 <div class="presets" id="presets"></div>
-<div class="band"><label>Bas</label><input id="eq-bass" type="range" min="-12" max="12" step="1" oninput="eqLabel()"><span id="eq-bass-v"></span></div>
-<div class="band"><label>Orta</label><input id="eq-mid" type="range" min="-12" max="12" step="1" oninput="eqLabel()"><span id="eq-mid-v"></span></div>
-<div class="band"><label>Tiz</label><input id="eq-treble" type="range" min="-12" max="12" step="1" oninput="eqLabel()"><span id="eq-treble-v"></span></div>
-<button id="eq-apply" class="apply" onclick="applyEq()">Uygula</button>
+<div class="band"><label>Bass</label><input id="eq-bass" type="range" min="-12" max="12" step="1" oninput="eqLabel()"><span id="eq-bass-v"></span></div>
+<div class="band"><label>Mid</label><input id="eq-mid" type="range" min="-12" max="12" step="1" oninput="eqLabel()"><span id="eq-mid-v"></span></div>
+<div class="band"><label>Treble</label><input id="eq-treble" type="range" min="-12" max="12" step="1" oninput="eqLabel()"><span id="eq-treble-v"></span></div>
+<button id="eq-apply" class="apply" onclick="applyEq()">Apply</button>
 
-<h2>İstasyon ekle</h2>
-<form onsubmit="search(event)"><input id="q" type="text" placeholder="İstasyon adı, ör. Kral FM" autocomplete="off"><button>Ara</button></form>
-<label class="chk"><input id="tr" type="checkbox" checked> Sadece Türkiye</label>
+<h2>Add a station</h2>
+<form onsubmit="search(event)"><input id="q" type="text" placeholder="Station name, e.g. Kral FM" autocomplete="off"><button>Search</button></form>
+<label class="chk"><input id="tr" type="checkbox" checked> Turkish stations only</label>
 <div id="results"></div>
-<details><summary>Yayın adresiyle ekle</summary>
+<details><summary>Add by stream URL</summary>
 <form id="mf" onsubmit="manual(event)">
-<input id="mname" type="text" placeholder="İstasyon adı">
-<input id="murl" type="url" placeholder="http://..." autocapitalize="off" autocorrect="off">
-<button id="madd">Ekle</button>
+<input id="mname" type="text" placeholder="Station name">
+<input id="murl" type="url" placeholder="Stream URL (http...)" autocapitalize="off" autocorrect="off">
+<input id="mlogo" type="url" placeholder="Logo image URL (optional)" autocapitalize="off" autocorrect="off">
+<button id="madd">Add</button>
 </form></details>
 <div id="toast"></div>
 
 <script>
 const VERSION = '__VERSION__';
 const PRESETS = {
-  'Düz': [0, 0, 0], 'Bas+': [6, 0, 1], 'Vokal': [-2, 4, 2], 'Pop': [4, 1, 3],
-  'Jazz': [3, -1, 3], 'Rock': [5, -2, 4], 'Gece': [-4, 2, -2]
+  'Flat': [0, 0, 0], 'Bass+': [6, 0, 1], 'Vocal': [-2, 4, 2], 'Pop': [4, 1, 3],
+  'Jazz': [3, -1, 3], 'Rock': [5, -2, 4], 'Night': [-4, 2, -2]
 };
 const $ = s => document.querySelector(s);
 let stations = [], status = {}, editing = false, pending = null, lastKey = '';
@@ -98,35 +109,62 @@ function toast(msg, err) {
 async function api(method, url, body) {
   const r = await fetch(url, {method, cache: 'no-store', headers: body ? {'Content-Type': 'application/json'} : {}, body: body ? JSON.stringify(body) : undefined});
   let data = null; try { data = await r.json(); } catch (e) {}
-  if (!r.ok) throw new Error((data && data.error) || 'Bir hata oluştu');
+  if (!r.ok) throw new Error((data && data.error) || 'Something went wrong');
   return data;
 }
+function tile(st) {
+  const t = document.createElement('div');
+  t.className = 'tile'; t.dataset.id = st.id;
+  const main = document.createElement('button');
+  main.style.cssText = 'background:none;padding:0;border-radius:0;display:block;width:100%';
+  main.setAttribute('aria-label', 'Play ' + st.name);
+  main.onclick = () => play(st);
+  if (st.logo) {
+    const art = document.createElement('div'); art.className = 'art';
+    const img = document.createElement('img'); img.src = st.logo; img.alt = st.name; img.decoding = 'async';
+    img.onerror = () => { art.replaceWith(label(st.name)); };
+    art.appendChild(img); main.appendChild(art);
+  } else {
+    main.appendChild(label(st.name));
+  }
+  t.appendChild(main);
+  if (editing) {
+    const n = document.createElement('div'); n.className = 'name'; n.textContent = st.name; t.appendChild(n);
+    const tools = document.createElement('div'); tools.className = 'tools';
+    const lg = document.createElement('button'); lg.textContent = 'Logo'; lg.onclick = () => changeLogo(st);
+    const d = document.createElement('button'); d.className = 'del'; d.textContent = 'Delete'; d.onclick = () => del(st);
+    tools.append(lg, d); t.appendChild(tools);
+  }
+  return t;
+}
+function label(name) {
+  const l = document.createElement('div'); l.className = 'art label'; l.textContent = name; return l;
+}
+// Rebuild the tiles only when the station list changes, so logos never flicker.
 function render(force) {
-  const key = JSON.stringify([stations.map(s => s.id + s.name), status.playing && status.id, editing, pending]);
-  if (!force && key === lastKey) return;
-  lastKey = key;
-  const list = $('#list'); list.innerHTML = '';
-  stations.forEach(st => {
-    const row = document.createElement('div'); row.className = 'row';
-    const b = document.createElement('button');
-    b.className = 'st' + (pending === st.id ? ' wait' : (status.playing && status.id === st.id ? ' on' : ''));
-    b.textContent = st.name; b.onclick = () => play(st);
-    row.appendChild(b);
-    if (editing) {
-      const d = document.createElement('button'); d.className = 'del'; d.textContent = 'Sil';
-      d.onclick = () => del(st); row.appendChild(d);
-    }
-    list.appendChild(row);
+  const key = JSON.stringify([stations.map(s => [s.id, s.name, s.logo]), editing]);
+  if (force || key !== lastKey) {
+    lastKey = key;
+    const list = $('#list'); list.innerHTML = '';
+    stations.forEach(st => list.appendChild(tile(st)));
+    if (!stations.length) list.innerHTML = '<div class="muted">No stations yet. Add one below.</div>';
+    $('#edit').textContent = editing ? 'Done' : 'Edit';
+  }
+  highlight();
+}
+function highlight() {
+  document.querySelectorAll('.tile').forEach(t => {
+    const id = Number(t.dataset.id);
+    t.classList.toggle('wait', pending === id);
+    t.classList.toggle('on', pending !== id && !!status.playing && status.id === id);
   });
-  if (!stations.length) list.innerHTML = '<div class="muted">Liste boş. Aşağıdan istasyon ekleyin.</div>';
-  $('#edit').textContent = editing ? 'Bitti' : 'Düzenle';
 }
 function renderStatus() {
   if (status.v && status.v !== VERSION) { location.reload(); return; }
   if (pending == null) {
-    $('#now').textContent = status.playing ? ('Çalıyor: ' + status.station) : (status.power === false ? 'Alıcı kapalı' : 'Durduruldu');
+    $('#now').textContent = status.playing ? ('Playing: ' + status.station) : (status.power === false ? 'Receiver is off' : 'Stopped');
   }
-  $('#fmt').textContent = status.playing && status.format ? 'Ses: ' + status.format : '';
+  $('#fmt').textContent = status.playing && status.format ? 'Audio: ' + status.format : '';
   $('#vol').textContent = status.volume_db != null ? status.volume_db.toFixed(1) + ' dB' : '';
   render();
 }
@@ -134,22 +172,28 @@ async function load() { try { stations = await api('GET', '/api/stations'); rend
 async function refresh() {
   if (document.hidden) return; // do not query the receiver while the page is in the background
   try { status = await api('GET', '/api/status'); renderStatus(); }
-  catch (e) { if (pending == null) { $('#now').textContent = 'Sunucuya ulaşılamıyor'; $('#fmt').textContent = ''; } }
+  catch (e) { if (pending == null) { $('#now').textContent = 'Cannot reach the server'; $('#fmt').textContent = ''; } }
 }
 function toggleEdit() { editing = !editing; render(true); }
 async function play(st) {
-  if (pending != null) return;
-  pending = st.id; render(true);
-  $('#now').textContent = st.name + ' açılıyor...';
+  if (pending != null || editing) return;
+  pending = st.id; highlight();
+  $('#now').textContent = 'Tuning to ' + st.name + '…';
   try { await api('POST', '/api/play/' + st.id); } catch (e) { toast(e.message, true); }
   pending = null;
-  await refresh(); render(true);
+  await refresh(); highlight();
 }
 async function stopPlay() { try { await api('POST', '/api/stop'); } catch (e) { toast(e.message, true); } refresh(); }
 async function vol(d) { try { await api('POST', '/api/vol/' + d); } catch (e) {} setTimeout(refresh, 300); }
 async function del(st) {
-  if (!confirm(st.name + ' silinsin mi?')) return;
-  try { await api('DELETE', '/api/stations/' + st.id); await load(); toast(st.name + ' silindi'); }
+  if (!confirm('Delete ' + st.name + '?')) return;
+  try { await api('DELETE', '/api/stations/' + st.id); await load(); toast(st.name + ' deleted'); }
+  catch (e) { toast(e.message, true); }
+}
+async function changeLogo(st) {
+  const url = prompt('Logo image URL for ' + st.name + ':');
+  if (!url) return;
+  try { stations = await api('POST', '/api/stations/' + st.id + '/logo', {url: url.trim()}); render(true); toast('Logo updated'); }
   catch (e) { toast(e.message, true); }
 }
 
@@ -165,12 +209,12 @@ async function applyEq() {
   const [bass, mid, treble] = eqValues();
   const btn = $('#eq-apply');
   if (btn.disabled) return;
-  btn.disabled = true; btn.textContent = 'Uygulanıyor...';
+  btn.disabled = true; btn.textContent = 'Applying…';
   try {
     await api('POST', '/api/eq', {bass, mid, treble});
-    toast(status.playing ? 'Ekolayzer uygulandı, yayın birkaç saniye içinde yeni sesle devam eder' : 'Ekolayzer kaydedildi');
+    toast(status.playing ? 'Equalizer applied, the new sound starts in a few seconds' : 'Equalizer saved');
   } catch (e) { toast(e.message, true); }
-  btn.disabled = false; btn.textContent = 'Uygula';
+  btn.disabled = false; btn.textContent = 'Apply';
 }
 Object.keys(PRESETS).forEach(name => {
   const b = document.createElement('button'); b.textContent = name;
@@ -178,46 +222,48 @@ Object.keys(PRESETS).forEach(name => {
   $('#presets').appendChild(b);
 });
 
-async function addStation(name, url, btn) {
-  const label = btn ? btn.textContent : '';
-  if (btn) { btn.disabled = true; btn.textContent = 'Deneniyor...'; }
+async function addStation(name, url, logo, btn) {
+  const text = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = 'Testing…'; }
   try {
-    const st = await api('POST', '/api/stations', {name, url});
-    await load(); toast(st.name + ' eklendi');
-    if (btn) btn.textContent = 'Eklendi';
+    const st = await api('POST', '/api/stations', {name, url, logo: logo || null});
+    await load(); toast(st.name + ' added');
+    if (btn) btn.textContent = 'Added';
     return true;
   } catch (e) {
     toast(e.message, true);
-    if (btn) { btn.disabled = false; btn.textContent = label; }
+    if (btn) { btn.disabled = false; btn.textContent = text; }
     return false;
   }
 }
 async function search(ev) {
   ev.preventDefault();
   const q = $('#q').value.trim(); if (q.length < 2) return;
-  const res = $('#results'); res.innerHTML = '<div class="muted">Aranıyor...</div>';
+  const res = $('#results'); res.innerHTML = '<div class="muted">Searching…</div>';
   const country = $('#tr').checked ? '&country=TR' : '';
   try {
     const items = await api('GET', '/api/search?q=' + encodeURIComponent(q) + country);
     res.innerHTML = '';
-    if (!items.length) { res.innerHTML = '<div class="muted">Sonuç bulunamadı</div>'; return; }
+    if (!items.length) { res.innerHTML = '<div class="muted">No stations found</div>'; return; }
     items.forEach(it => {
       const row = document.createElement('div'); row.className = 'res';
+      const img = document.createElement('img'); img.alt = '';
+      if (it.favicon) { img.src = it.favicon; img.onerror = () => img.style.visibility = 'hidden'; } else { img.style.visibility = 'hidden'; }
       const info = document.createElement('div'); info.className = 'info';
       const n = document.createElement('div'); n.className = 'n'; n.textContent = it.name;
       const m = document.createElement('div'); m.className = 'muted';
       m.textContent = [it.country, it.codec, it.bitrate ? it.bitrate + ' kbps' : ''].filter(Boolean).join(' · ');
       info.append(n, m);
-      const add = document.createElement('button'); add.className = 'add'; add.textContent = 'Ekle';
-      add.onclick = () => addStation(it.name, it.url, add);
-      row.append(info, add); res.appendChild(row);
+      const add = document.createElement('button'); add.className = 'add'; add.textContent = 'Add';
+      add.onclick = () => addStation(it.name, it.url, it.favicon, add);
+      row.append(img, info, add); res.appendChild(row);
     });
   } catch (e) { res.innerHTML = ''; toast(e.message, true); }
 }
 async function manual(ev) {
   ev.preventDefault();
-  const ok = await addStation($('#mname').value.trim(), $('#murl').value.trim(), $('#madd'));
-  if (ok) { $('#mname').value = ''; $('#murl').value = ''; $('#madd').disabled = false; $('#madd').textContent = 'Ekle'; }
+  const ok = await addStation($('#mname').value.trim(), $('#murl').value.trim(), $('#mlogo').value.trim(), $('#madd'));
+  if (ok) { ['#mname', '#murl', '#mlogo'].forEach(id => $(id).value = ''); $('#madd').disabled = false; $('#madd').textContent = 'Add'; }
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { load(); refresh(); } });
 load(); loadEq(); refresh(); setInterval(refresh, 5000);

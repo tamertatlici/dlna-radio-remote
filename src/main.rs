@@ -17,26 +17,57 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const INDEX_HTML: &str = include_str!("index.html");
 const ICON_SVG: &str = include_str!("icon.svg");
-const MANIFEST: &str = r##"{"name":"Radyo Kumandası","short_name":"Radyo","start_url":"/","display":"standalone","background_color":"#111111","theme_color":"#111111","icons":[{"src":"/icon.svg","sizes":"any","type":"image/svg+xml"}]}"##;
+const MANIFEST: &str = r##"{"name":"Radio Remote","short_name":"Radio","start_url":"/","display":"standalone","background_color":"#111111","theme_color":"#111111","icons":[{"src":"/icon.svg","sizes":"any","type":"image/svg+xml"}]}"##;
 const PROTOCOLS: &str = "http,https,tcp,tls,crypto";
 /// Most simultaneous streams served (the receiver normally uses one).
 const MAX_STREAMS: usize = 4;
 /// How long a receiver status answer is reused, so open pages do not flood its control port.
 const AMP_CACHE: Duration = Duration::from_secs(2);
 
-/// Highest-quality public streams found for each default station (name, url, sample rate).
-const DEFAULT_STATIONS: [(&str, &str, u32); 6] = [
-    ("Joy FM", "http://playerservices.streamtheworld.com/api/livestream-redirect/JOY_FM128AAC.aac", 44100),
-    ("Radyo Fenomen", "https://live.radyofenomen.com/fenomen/256/chunks.m3u8", 48000),
-    ("Radyo Voyage", "https://dygedge.radyotvonline.net/radyovoyage/playlist.m3u8", 44100),
-    ("Power Smooth Jazz", "https://listen.powerapp.com.tr/powersmoothjazz/256/chunks.m3u8", 44100),
-    ("Power Smooth", "https://listen.powerapp.com.tr/powersmooth/256/chunks.m3u8", 44100),
-    ("Power Pop", "https://listen.powerapp.com.tr/powerpop/256/chunks.m3u8", 44100),
+/// Highest-quality public streams found for each default station (name, url, sample rate, logo).
+const DEFAULT_STATIONS: [(&str, &str, u32, &str); 7] = [
+    (
+        "Joy FM",
+        "http://playerservices.streamtheworld.com/api/livestream-redirect/JOY_FM128AAC.aac",
+        44100,
+        "https://mediacdns.karnaval.com/stationsites/joyfm/assets/styles/images/apple_touch-icon.png",
+    ),
+    (
+        "Radyo Fenomen",
+        "https://live.radyofenomen.com/fenomen/256/chunks.m3u8",
+        48000,
+        "https://cdn.radyofenomen.com/artwork/logo20.png",
+    ),
+    ("Radyo Voyage", "https://dygedge.radyotvonline.net/radyovoyage/playlist.m3u8", 44100, "https://radyovoyage.com/vyg-logo.png"),
+    (
+        "Power FM",
+        "https://live.powerapp.com.tr/powerfmadver/256/playlist.m3u8",
+        44100,
+        "https://cdn.powergroup.com.tr/image/500x500/powerapp/channels/v3/logo_37.png?v=10",
+    ),
+    (
+        "Power Smooth Jazz",
+        "https://listen.powerapp.com.tr/powersmoothjazz/256/chunks.m3u8",
+        44100,
+        "https://cdn.powergroup.com.tr/image/500x500/powerapp/channels/v3/logo_47.png?v=10",
+    ),
+    (
+        "Power Smooth",
+        "https://listen.powerapp.com.tr/powersmooth/256/chunks.m3u8",
+        44100,
+        "https://cdn.powergroup.com.tr/image/500x500/powerapp/channels/v3/logo_2634.png?v=10",
+    ),
+    (
+        "Power Pop",
+        "https://listen.powerapp.com.tr/powerpop/256/chunks.m3u8",
+        44100,
+        "https://cdn.powergroup.com.tr/image/500x500/powerapp/channels/v3/logo_624.png?v=10",
+    ),
 ];
 
 // ---------------------------------------------------------------- data
@@ -49,6 +80,9 @@ struct Station {
     /// Source sample rate; 44100 and 48000 are passed through untouched.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     rate: Option<u32>,
+    /// Where the logo was downloaded from; the image itself is cached in the logos folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    logo: Option<String>,
 }
 
 /// 3-band equalizer in dB (-12..12).
@@ -92,7 +126,13 @@ impl Store {
         let stations: Vec<Station> = DEFAULT_STATIONS
             .iter()
             .enumerate()
-            .map(|(i, (n, u, r))| Station { id: i as u32 + 1, name: n.to_string(), url: u.to_string(), rate: Some(*r) })
+            .map(|(i, (n, u, r, l))| Station {
+                id: i as u32 + 1,
+                name: n.to_string(),
+                url: u.to_string(),
+                rate: Some(*r),
+                logo: Some(l.to_string()),
+            })
             .collect();
         Store { next_id: stations.len() as u32 + 1, stations, eq: Eq::default(), last_id: None }
     }
@@ -130,8 +170,8 @@ impl Fmt {
     }
     fn label(self) -> &'static str {
         match self {
-            Fmt::Flac => "FLAC kayıpsız",
-            Fmt::Wav => "WAV kayıpsız",
+            Fmt::Flac => "FLAC lossless",
+            Fmt::Wav => "WAV lossless",
             Fmt::Mp3 => "MP3 320 kbps",
         }
     }
@@ -149,6 +189,7 @@ struct App {
     playing: Mutex<Option<u32>>,
     op: Mutex<()>,
     data_path: PathBuf,
+    logo_dir: PathBuf,
     amp_host: String,
     port: u16,
     fmt: Fmt,
@@ -178,6 +219,14 @@ impl App {
     }
     fn eq(&self) -> Eq {
         self.store.lock().unwrap().eq
+    }
+    fn logo_path(&self, id: u32) -> PathBuf {
+        self.logo_dir.join(id.to_string())
+    }
+    /// Modification time of the cached logo, used to bust browser caches when it changes.
+    fn logo_version(&self, id: u32) -> Option<u64> {
+        let modified = fs::metadata(self.logo_path(id)).ok()?.modified().ok()?;
+        modified.duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs())
     }
     fn set_last(&self, id: Option<u32>) {
         let changed = {
@@ -459,13 +508,21 @@ fn local_ip_towards(host: &str) -> String {
 
 fn play(app: &App, id: u32) -> Result<String, String> {
     let _guard = app.op.lock().unwrap();
-    let st = app.station(id).ok_or("İstasyon bulunamadı")?;
+    let st = app.station(id).ok_or("Station not found")?;
     // A fresh query value makes the receiver open a new connection even for the same station.
     let n = app.nonce.fetch_add(1, Ordering::Relaxed);
     let url = format!("http://{}:{}/s/{}.{}?v={}", local_ip_towards(&app.amp_host), app.port, id, app.fmt.ext(), n);
+    let art = match app.logo_version(id) {
+        Some(_) => format!(
+            "<upnp:albumArtURI>{}</upnp:albumArtURI>",
+            xml_escape(&format!("http://{}:{}/logo/{}", local_ip_towards(&app.amp_host), app.port, id))
+        ),
+        None => String::new(),
+    };
     let didl = format!(
-        r##"<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"><item id="1" parentID="0" restricted="1"><dc:title>{}</dc:title><upnp:class>object.item.audioItem.audioBroadcast</upnp:class><res protocolInfo="http-get:*:{}:*">{}</res></item></DIDL-Lite>"##,
+        r##"<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"><item id="1" parentID="0" restricted="1"><dc:title>{}</dc:title><upnp:class>object.item.audioItem.audioBroadcast</upnp:class>{}<res protocolInfo="http-get:*:{}:*">{}</res></item></DIDL-Lite>"##,
         xml_escape(&st.name),
+        art,
         app.fmt.mime(),
         xml_escape(&url)
     );
@@ -485,7 +542,7 @@ fn play(app: &App, id: u32) -> Result<String, String> {
         thread::sleep(Duration::from_secs(2));
     }
     if !ok {
-        return Err("Alıcıya ulaşılamadı".into());
+        return Err("Could not reach the receiver".into());
     }
     upnp(&app.amp_host, port, "Play", "<InstanceID>0</InstanceID><Speed>1</Speed>");
     *app.playing.lock().unwrap() = Some(id);
@@ -526,6 +583,111 @@ fn status_json(app: &App) -> Value {
     })
 }
 
+// ---------------------------------------------------------------- logos
+
+fn image_type(data: &[u8]) -> Option<&'static str> {
+    if data.starts_with(b"\x89PNG") {
+        Some("image/png")
+    } else if data.starts_with(&[0xFF, 0xD8]) {
+        Some("image/jpeg")
+    } else if data.starts_with(b"GIF8") {
+        Some("image/gif")
+    } else if data.len() > 12 && &data[0..4] == b"RIFF" && &data[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else if data.starts_with(&[0, 0, 1, 0]) {
+        Some("image/x-icon")
+    } else if String::from_utf8_lossy(&data[..data.len().min(512)]).to_lowercase().contains("<svg") {
+        Some("image/svg+xml")
+    } else {
+        None
+    }
+}
+
+/// Downloads a logo into the cache and keeps it only if it really is an image.
+fn fetch_logo(app: &App, id: u32, url: &str) -> bool {
+    if !valid_url(url) {
+        return false;
+    }
+    let tmp = app.logo_dir.join(format!("{id}.download"));
+    let ok = Command::new("curl")
+        .args(["-sL", "-m", "20", "--max-filesize", "3000000", "-A", "Mozilla/5.0 (radio-remote)", "-o"])
+        .arg(&tmp)
+        .arg(url)
+        .stdin(Stdio::null())
+        .status()
+        .map(|st| st.success())
+        .unwrap_or(false);
+    if ok && fs::read(&tmp).ok().map_or(false, |d| image_type(&d).is_some()) {
+        return fs::rename(&tmp, app.logo_path(id)).is_ok();
+    }
+    let _ = fs::remove_file(&tmp);
+    false
+}
+
+/// Finds a station's logo on radio-browser.info by its stream address.
+fn lookup_favicon(stream_url: &str) -> Option<String> {
+    let url = format!("https://de1.api.radio-browser.info/json/stations/byurl?url={}", percent_encode(stream_url));
+    let out = Command::new("curl").args(["-s", "-m", "12", "-A", "radio-remote/0.4", &url]).output().ok()?;
+    let list: Value = serde_json::from_slice(&out.stdout).ok()?;
+    list.as_array()?
+        .iter()
+        .filter_map(|s| s["favicon"].as_str())
+        .map(|f| f.trim().to_string())
+        .find(|f| valid_url(f))
+}
+
+fn serve_logo(app: &App, s: &mut TcpStream, id: u32) {
+    let data = match fs::read(app.logo_path(id)) {
+        Ok(d) => d,
+        Err(_) => return respond(s, 404, "text/plain", b"not found"),
+    };
+    let Some(kind) = image_type(&data) else {
+        return respond(s, 404, "text/plain", b"not found");
+    };
+    // Logos come from other sites: never let one run scripts on this origin.
+    let head = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nCache-Control: public, max-age=604800\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'\r\nConnection: close\r\n\r\n",
+        data.len()
+    );
+    let _ = s.write_all(head.as_bytes());
+    let _ = s.write_all(&data);
+}
+
+fn set_logo(app: &App, s: &mut TcpStream, id: u32, body: &[u8]) {
+    #[derive(Deserialize)]
+    struct LogoReq {
+        url: String,
+    }
+    let req: LogoReq = match serde_json::from_slice(body) {
+        Ok(v) => v,
+        Err(_) => return json_err(s, 400, "Invalid request"),
+    };
+    let url = req.url.trim().to_string();
+    if app.station(id).is_none() {
+        return json_err(s, 404, "Station not found");
+    }
+    if !fetch_logo(app, id, &url) {
+        return json_err(s, 400, "Could not load an image from that address");
+    }
+    if let Some(st) = app.store.lock().unwrap().stations.iter_mut().find(|x| x.id == id) {
+        st.logo = Some(url);
+    }
+    app.save();
+    json_resp(s, 200, &stations_json(app));
+}
+
+fn stations_json(app: &App) -> Value {
+    let list: Vec<Value> = app
+        .stations()
+        .into_iter()
+        .map(|st| {
+            let logo = app.logo_version(st.id).map(|v| format!("/logo/{}?v={}", st.id, v));
+            json!({ "id": st.id, "name": st.name, "url": st.url, "logo": logo })
+        })
+        .collect();
+    json!(list)
+}
+
 // ---------------------------------------------------------------- stations and equalizer
 
 fn valid_url(u: &str) -> bool {
@@ -553,37 +715,50 @@ fn probe_audio(url: &str) -> Option<u32> {
 struct NewStation {
     name: String,
     url: String,
+    #[serde(default)]
+    logo: Option<String>,
 }
 
 fn add_station(app: &App, s: &mut TcpStream, body: &[u8]) {
     let ns: NewStation = match serde_json::from_slice(body) {
         Ok(v) => v,
-        Err(_) => return json_err(s, 400, "Geçersiz istek"),
+        Err(_) => return json_err(s, 400, "Invalid request"),
     };
     let name: String = ns.name.trim().chars().take(60).collect();
     let url = ns.url.trim().to_string();
     if name.is_empty() {
-        return json_err(s, 400, "İstasyon adı boş olamaz");
+        return json_err(s, 400, "Station name cannot be empty");
     }
     if !valid_url(&url) {
-        return json_err(s, 400, "Yayın adresi http:// veya https:// ile başlamalı");
+        return json_err(s, 400, "Stream URL must start with http:// or https://");
     }
     if app.stations().iter().any(|x| x.url == url) {
-        return json_err(s, 400, "Bu istasyon zaten listede");
+        return json_err(s, 400, "This station is already in the list");
     }
     let rate = match probe_audio(&url) {
         Some(r) => r,
-        None => return json_err(s, 400, "Bu adresten ses alınamadı, adresi kontrol edin"),
+        None => return json_err(s, 400, "No audio found at this address, please check it"),
     };
     let st = {
         let mut store = app.store.lock().unwrap();
-        let st = Station { id: store.next_id, name, url, rate: Some(rate) };
+        let st = Station { id: store.next_id, name, url, rate: Some(rate), logo: None };
         store.next_id += 1;
         store.stations.push(st.clone());
         st
     };
+    // Use the logo that came with the station; if it is missing or broken, ask radio-browser.info.
+    let provided = ns.logo.as_deref().map(str::trim).filter(|l| valid_url(l)).map(String::from);
+    let mut logo = provided.clone().filter(|l| fetch_logo(app, st.id, l));
+    if logo.is_none() {
+        logo = lookup_favicon(&st.url).filter(|f| Some(f) != provided.as_ref() && fetch_logo(app, st.id, f));
+    }
+    if let Some(l) = logo {
+        if let Some(x) = app.store.lock().unwrap().stations.iter_mut().find(|x| x.id == st.id) {
+            x.logo = Some(l);
+        }
+    }
     app.save();
-    json_resp(s, 200, &json!(st));
+    json_resp(s, 200, &json!({ "id": st.id, "name": st.name }));
 }
 
 fn delete_station(app: &App, s: &mut TcpStream, id: u32) {
@@ -594,8 +769,9 @@ fn delete_station(app: &App, s: &mut TcpStream, id: u32) {
         before != store.stations.len()
     };
     if !removed {
-        return json_err(s, 404, "İstasyon bulunamadı");
+        return json_err(s, 404, "Station not found");
     }
+    let _ = fs::remove_file(app.logo_path(id));
     app.save();
     json_resp(s, 200, &json!({ "ok": true }));
 }
@@ -603,7 +779,7 @@ fn delete_station(app: &App, s: &mut TcpStream, id: u32) {
 fn set_eq(app: &App, s: &mut TcpStream, body: &[u8]) {
     let eq = match serde_json::from_slice::<Eq>(body) {
         Ok(v) => v.clamped(),
-        Err(_) => return json_err(s, 400, "Geçersiz ekolayzer değeri"),
+        Err(_) => return json_err(s, 400, "Invalid equalizer value"),
     };
     app.store.lock().unwrap().eq = eq;
     app.save();
@@ -625,7 +801,7 @@ fn search(q: &str, country: Option<&str>) -> Vec<Value> {
             "https://{host}.api.radio-browser.info/json/stations/search?name={}{extra}&hidebroken=true&order=bitrate&reverse=true&limit=25",
             percent_encode(q)
         );
-        let out = match Command::new("curl").args(["-s", "-m", "12", "-A", "radyo-kumandasi/0.2", &url]).output() {
+        let out = match Command::new("curl").args(["-s", "-m", "12", "-A", "radio-remote/0.4", &url]).output() {
             Ok(o) => o,
             Err(_) => continue,
         };
@@ -644,6 +820,7 @@ fn search(q: &str, country: Option<&str>) -> Vec<Value> {
                         "codec": s["codec"],
                         "bitrate": s["bitrate"],
                         "country": s["countrycode"],
+                        "favicon": s["favicon"].as_str().map(str::trim).filter(|f| valid_url(f)),
                     }))
                 })
                 .collect();
@@ -673,7 +850,7 @@ fn schedule_recovery(app: Arc<App>, id: u32, ran: Duration) {
         app.fails.fetch_add(1, Ordering::SeqCst) + 1
     };
     if fails > 6 {
-        eprintln!("Yayin tekrar tekrar kesildi, yeniden deneme durduruldu");
+        eprintln!("Stream keeps failing, giving up");
         app.fails.store(0, Ordering::SeqCst);
         let mut playing = app.playing.lock().unwrap();
         if *playing == Some(id) {
@@ -692,7 +869,7 @@ fn schedule_recovery(app: Arc<App>, id: u32, ran: Duration) {
         if amp.power_on == Some(false) || amp.input.as_deref().map_or(false, |i| i != "47") {
             return;
         }
-        eprintln!("Yayin yeniden baslatiliyor (deneme {fails})");
+        eprintln!("Restarting stream (attempt {fails})");
         let _ = play(&app, id);
     });
 }
@@ -772,7 +949,7 @@ fn serve_stream(app: Arc<App>, mut s: TcpStream, id: u32, head_only: bool) {
     let _ = child.kill();
     let _ = child.wait();
     if source_ended {
-        eprintln!("{} yayini kesildi ({} sn sonra)", st.name, started.elapsed().as_secs());
+        eprintln!("{} stream ended after {} s", st.name, started.elapsed().as_secs());
         drop(s);
         schedule_recovery(app.clone(), id, started.elapsed());
     }
@@ -791,13 +968,13 @@ fn handle(app: Arc<App>, mut s: TcpStream) {
     // Browsers that try HTTPS first (e.g. Safari) would wait on a plain-HTTP server; close at once so they fall back.
     let mut first = [0u8; 1];
     if matches!(s.peek(&mut first), Ok(1)) && first[0] == 0x16 {
-        eprintln!("{peer} HTTPS denemesi kapatildi (tarayici HTTP'ye donecek)");
+        eprintln!("{peer} HTTPS attempt closed (browser will fall back to HTTP)");
         return;
     }
     let req = match read_request(&s) {
         Some(r) => r,
         None => {
-            eprintln!("{peer} istek okunamadi");
+            eprintln!("{peer} could not read request");
             return;
         }
     };
@@ -814,20 +991,26 @@ fn handle(app: Arc<App>, mut s: TcpStream) {
             _ => respond(&mut s, 404, "text/plain", b"not found"),
         };
     }
+    if let Some(rest) = p.strip_prefix("/logo/") {
+        return match (m, rest.parse::<u32>().ok()) {
+            ("GET", Some(id)) => serve_logo(&app, &mut s, id),
+            _ => respond(&mut s, 404, "text/plain", b"not found"),
+        };
+    }
     match (m, p) {
         ("GET", "/") | ("GET", "/index.html") => {
             respond(&mut s, 200, "text/html; charset=utf-8", INDEX_HTML.replace("__VERSION__", VERSION).as_bytes())
         }
         ("GET", "/icon.svg") => respond(&mut s, 200, "image/svg+xml", ICON_SVG.as_bytes()),
         ("GET", "/manifest.webmanifest") => respond(&mut s, 200, "application/manifest+json", MANIFEST.as_bytes()),
-        ("GET", "/api/stations") => json_resp(&mut s, 200, &json!(app.stations())),
+        ("GET", "/api/stations") => json_resp(&mut s, 200, &stations_json(&app)),
         ("GET", "/api/status") => json_resp(&mut s, 200, &status_json(&app)),
         ("GET", "/api/eq") => json_resp(&mut s, 200, &json!(app.eq())),
         ("POST", "/api/eq") => set_eq(&app, &mut s, &req.body),
         ("GET", "/api/search") => {
             let q = req.query.get("q").map(|v| v.trim().to_string()).unwrap_or_default();
             if q.chars().count() < 2 {
-                return json_err(&mut s, 400, "En az 2 harf yazın");
+                return json_err(&mut s, 400, "Type at least 2 letters");
             }
             let country = req.query.get("country").map(|c| c.trim()).filter(|c| c.len() == 2);
             json_resp(&mut s, 200, &json!(search(&q, country)));
@@ -865,18 +1048,21 @@ fn handle(app: Arc<App>, mut s: TcpStream) {
         _ => {
             if let Some(id) = p.strip_prefix("/api/play/").and_then(|x| x.parse::<u32>().ok()) {
                 if m != "POST" {
-                    return json_err(&mut s, 405, "Yöntem desteklenmiyor");
+                    return json_err(&mut s, 405, "Method not allowed");
                 }
                 return match play(&app, id) {
                     Ok(name) => json_resp(&mut s, 200, &json!({ "ok": true, "station": name })),
                     Err(e) => json_err(&mut s, 502, &e),
                 };
             }
-            if let Some(id) = p.strip_prefix("/api/stations/").and_then(|x| x.parse::<u32>().ok()) {
-                if m != "DELETE" {
-                    return json_err(&mut s, 405, "Yöntem desteklenmiyor");
-                }
-                return delete_station(&app, &mut s, id);
+            if let Some(rest) = p.strip_prefix("/api/stations/") {
+                let mut parts = rest.split('/');
+                let id = parts.next().and_then(|x| x.parse::<u32>().ok());
+                return match (m, id, parts.next()) {
+                    ("DELETE", Some(id), None) => delete_station(&app, &mut s, id),
+                    ("POST", Some(id), Some("logo")) => set_logo(&app, &mut s, id, &req.body),
+                    _ => json_err(&mut s, 405, "Method not allowed"),
+                };
             }
             respond(&mut s, 404, "text/plain; charset=utf-8", b"Not found");
         }
@@ -887,7 +1073,7 @@ fn main() {
     let amp_host = match env::var("AMP_HOST") {
         Ok(h) if !h.trim().is_empty() => h.trim().to_string(),
         _ => {
-            eprintln!("AMP_HOST ortam değişkeni gerekli (alıcının IP adresi), ör: AMP_HOST=192.168.1.50");
+            eprintln!("AMP_HOST is required (the receiver's IP address), e.g. AMP_HOST=192.168.1.50");
             std::process::exit(2);
         }
     };
@@ -899,6 +1085,8 @@ fn main() {
     if let Some(dir) = data_path.parent() {
         let _ = fs::create_dir_all(dir);
     }
+    let logo_dir = data_path.parent().map(|d| d.join("logos")).unwrap_or_else(|| PathBuf::from("logos"));
+    let _ = fs::create_dir_all(&logo_dir);
     let store = fs::read_to_string(&data_path)
         .ok()
         .and_then(|t| serde_json::from_str::<Store>(&t).ok())
@@ -908,6 +1096,7 @@ fn main() {
         playing: Mutex::new(None),
         op: Mutex::new(()),
         data_path,
+        logo_dir,
         amp_host,
         port,
         fmt: Fmt::from_env(),
@@ -918,6 +1107,20 @@ fn main() {
     });
     app.save();
 
+    // Download any logo that is not cached yet.
+    {
+        let app = app.clone();
+        thread::spawn(move || {
+            for st in app.stations() {
+                if app.logo_version(st.id).is_none() {
+                    if let Some(l) = st.logo.as_deref() {
+                        fetch_logo(&app, st.id, l);
+                    }
+                }
+            }
+        });
+    }
+
     // After a restart, continue the last station if the receiver is still on and on its DLNA input.
     {
         let app = app.clone();
@@ -927,7 +1130,7 @@ fn main() {
             if let Some(id) = last {
                 let amp = amp_status_cached(&app);
                 if amp.power_on == Some(true) && amp.input.as_deref() == Some("47") {
-                    eprintln!("Kaldigi yerden devam ediliyor");
+                    eprintln!("Resuming last station");
                     let _ = play(&app, id);
                 }
             }
@@ -935,11 +1138,11 @@ fn main() {
     }
 
     let listener = TcpListener::bind(("0.0.0.0", port)).unwrap_or_else(|e| {
-        eprintln!("Port {port} açılamadı: {e}");
+        eprintln!("Cannot open port {port}: {e}");
         std::process::exit(1);
     });
     eprintln!(
-        "Radyo Kumandası {VERSION} çalışıyor: http://<bu-bilgisayarın-ip-adresi>:{port}  (alıcı: {}, format: {})",
+        "Radio Remote {VERSION} running: http://<this-computer-ip>:{port}  (receiver: {}, format: {})",
         app.amp_host,
         app.fmt.label()
     );
