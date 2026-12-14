@@ -1,0 +1,16 @@
+[package]
+name = "radyo"
+version = "0.1.0"
+edition = "2021"
+description = "Play any internet radio on old DLNA/UPnP receivers (Pioneer VSX etc.) from a phone-friendly web remote"
+license = "MIT"
+repository = "https://github.com/tamertatlici/dlna-radio-remote"
+keywords = ["radio", "dlna", "upnp", "pioneer", "internet-radio"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = 2
+strip = true
