@@ -1,0 +1,265 @@
+{
+ "stations": [
+  {
+   "id": "joy-fm",
+   "name": "Joy FM",
+   "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/JOY_FM128AAC.aac",
+   "logo": "https://mediacdns.karnaval.com/stationsites/joyfm/assets/styles/images/apple_touch-icon.png",
+   "country": "TR"
+  },
+  {
+   "id": "fenomen",
+   "name": "Radyo Fenomen",
+   "url": "https://live.radyofenomen.com/fenomen/256/chunks.m3u8",
+   "logo": "https://cdn.radyofenomen.com/artwork/logo20.png",
+   "country": "TR"
+  },
+  {
+   "id": "voyage",
+   "name": "Radyo Voyage",
+   "url": "https://dygedge.radyotvonline.net/radyovoyage/playlist.m3u8",
+   "logo": "https://radyovoyage.com/vyg-logo.png",
+   "country": "TR"
+  },
+  {
+   "id": "power-smooth-jazz",
+   "name": "Power Smooth Jazz",
+   "url": "https://listen.powerapp.com.tr/powersmoothjazz/256/chunks.m3u8",
+   "logo": "https://cdn.powergroup.com.tr/image/500x500/powerapp/channels/v3/logo_47.png?v=10",
+   "country": "TR"
+  },
+  {
+   "id": "power-smooth",
+   "name": "Power Smooth",
+   "url": "https://listen.powerapp.com.tr/powersmooth/256/chunks.m3u8",
+   "logo": "https://cdn.powergroup.com.tr/image/500x500/powerapp/channels/v3/logo_2634.png?v=10",
+   "country": "TR"
+  },
+  {
+   "id": "power-pop",
+   "name": "Power Pop",
+   "url": "https://listen.powerapp.com.tr/powerpop/256/chunks.m3u8",
+   "logo": "https://cdn.powergroup.com.tr/image/500x500/powerapp/channels/v3/logo_624.png?v=10",
+   "country": "TR"
+  },
+  {
+   "id": "power-xl",
+   "name": "Power XL",
+   "url": "https://listen.powerapp.com.tr/powerextralounge/256/chunks.m3u8",
+   "logo": "https://cdn.powergroup.com.tr/image/500x500/powerapp/channels/v3/logo_38.png?v=10",
+   "country": "TR"
+  },
+  {
+   "id": "power-dance",
+   "name": "Power Dance",
+   "url": "https://listen.powerapp.com.tr/powerdance/256/chunks.m3u8",
+   "logo": "https://cdn.powergroup.com.tr/image/500x500/powerapp/channels/v3/logo_40.png?v=10",
+   "country": "TR"
+  },
+  {
+   "id": "radyo-45lik",
+   "name": "Radyo 45'lik",
+   "url": "https://stream.radyo45lik.com:4545/",
+   "logo": "https://radyo45lik.com/wp-content/uploads/2022/11/cropped-45lik-logo_2020-sade_guncel-fav2-180x180.png",
+   "country": "TR"
+  },
+  {
+   "id": "power-deep",
+   "name": "Power Deep",
+   "url": "https://listen.powerapp.com.tr/powerdeep/256/chunks.m3u8",
+   "logo": "https://cdn.powergroup.com.tr/image/500x500/powerapp/channels/v3/logo_637.png?v=10",
+   "country": "TR"
+  },
+  {
+   "id": "power-earth",
+   "name": "Power Earth",
+   "url": "https://listen.powerapp.com.tr/powerearth/256/chunks.m3u8",
+   "logo": "https://cdn.powergroup.com.tr/image/500x500/powerapp/channels/v3/logo_2408.png?v=10",
+   "country": "TR"
+  },
+  {
+   "id": "power-fm",
+   "name": "Power FM",
+   "url": "https://live.powerapp.com.tr/powerfmadver/256/playlist.m3u8",
+   "logo": "https://cdn.powergroup.com.tr/image/500x500/powerapp/channels/v3/logo_37.png?v=10",
+   "country": "TR"
+  },
+  {
+   "id": "trt3",
+   "name": "TRT 3",
+   "url": "https://rd-trtradyo3.medya.trt.com.tr/master.m3u8",
+   "logo": "https://cdn-i.pr.trt.com.tr/trtdinle//w360/q70/12467462.jpeg",
+   "country": "TR"
+  },
+  {
+   "id": "radyo-alaturka",
+   "name": "Radyo Alaturka",
+   "url": "https://yayin.jumboserver.net:9100/stream",
+   "logo": "https://radyoalaturka.com.tr/site/assets/img/alaturkaLogo.png",
+   "country": "TR"
+  },
+  {
+   "id": "kral-pop",
+   "name": "Kral Pop",
+   "url": "https://dygedge.radyotvonline.net/kralpop/playlist.m3u8",
+   "logo": null,
+   "country": "TR"
+  },
+  {
+   "id": "virgin-tr",
+   "name": "Virgin Radio Türkiye",
+   "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/VIRGIN_RADIOAAC.aac",
+   "logo": null,
+   "country": "TR"
+  },
+  {
+   "id": "kiss-925",
+   "name": "KISS 92.5",
+   "url": "https://rogers-hls.leanstream.co/rogers/tor925.stream/playlist.m3u8",
+   "logo": null,
+   "country": "CA"
+  },
+  {
+   "id": "virgin-999",
+   "name": "Virgin Radio 99.9",
+   "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/CKFMFMAAC.aac",
+   "logo": null,
+   "country": "CA"
+  },
+  {
+   "id": "cbc-music",
+   "name": "CBC Music",
+   "url": "https://cbcradiolive.akamaized.net/hls/live/2041057/ES_R2ETR/master.m3u8",
+   "logo": null,
+   "country": "CA"
+  },
+  {
+   "id": "capital-london",
+   "name": "Capital London",
+   "url": "https://media-ssl.musicradio.com/CapitalMP3",
+   "logo": null,
+   "country": "GB"
+  },
+  {
+   "id": "bbc-world-service",
+   "name": "BBC World Service",
+   "url": "https://stream.live.vc.bbcmedia.co.uk/bbc_world_service",
+   "logo": "https://rmp.files.bbci.co.uk/rmp-shared-assets/1.4.0/img/network-logos/national/bbc_world_service_colour.svg",
+   "country": "GB"
+  },
+  {
+   "id": "antenne-bayern",
+   "name": "Antenne Bayern",
+   "url": "https://stream.antenne.de/antenne/stream/mp3",
+   "logo": null,
+   "country": "DE"
+  },
+  {
+   "id": "fip",
+   "name": "FIP",
+   "url": "https://icecast.radiofrance.fr/fip-hifi.aac",
+   "logo": "https://upload.wikimedia.org/wikipedia/commons/thumb/1/16/FIP_logo_2021.svg/960px-FIP_logo_2021.svg.png",
+   "country": "FR"
+  },
+  {
+   "id": "nrj-paris",
+   "name": "NRJ Paris",
+   "url": "https://streaming.nrjaudio.fm/ou5k6tirv93h",
+   "logo": "https://cdn.uc.assets.prezly.com/b1be11c1-7593-48e0-b0d3-dfedd93ef5a2/-/preview/512x512/-/format/png/Newsroom%20Icon-NRJ.png",
+   "country": "FR"
+  },
+  {
+   "id": "radio-paradise",
+   "name": "Radio Paradise",
+   "url": "https://stream.radioparadise.com/aac-320",
+   "logo": "https://radioparadise.com/apple-touch-icon.png",
+   "country": "US"
+  }
+ ],
+ "favorites": [
+  "joy-fm",
+  "fenomen",
+  "voyage",
+  "power-smooth-jazz",
+  "power-smooth",
+  "power-pop",
+  "power-xl",
+  "power-dance",
+  "radyo-45lik",
+  "power-deep",
+  "power-earth",
+  "power-fm",
+  "trt3",
+  "radyo-alaturka"
+ ],
+ "collections": [
+  {
+   "id": "tr",
+   "en": "Türkiye",
+   "tr": "Türkiye",
+   "ids": [
+    "joy-fm",
+    "fenomen",
+    "power-fm",
+    "kral-pop",
+    "virgin-tr",
+    "radyo-45lik",
+    "radyo-alaturka",
+    "trt3",
+    "voyage",
+    "power-pop",
+    "power-dance",
+    "power-smooth",
+    "power-smooth-jazz",
+    "power-xl",
+    "power-deep",
+    "power-earth"
+   ]
+  },
+  {
+   "id": "ca",
+   "en": "Canada",
+   "tr": "Kanada",
+   "ids": [
+    "kiss-925",
+    "virgin-999",
+    "cbc-music"
+   ]
+  },
+  {
+   "id": "gb",
+   "en": "United Kingdom",
+   "tr": "Birleşik Krallık",
+   "ids": [
+    "capital-london",
+    "bbc-world-service"
+   ]
+  },
+  {
+   "id": "de",
+   "en": "Germany",
+   "tr": "Almanya",
+   "ids": [
+    "antenne-bayern"
+   ]
+  },
+  {
+   "id": "fr",
+   "en": "France",
+   "tr": "Fransa",
+   "ids": [
+    "fip",
+    "nrj-paris"
+   ]
+  },
+  {
+   "id": "no-ads",
+   "en": "Music without ads",
+   "tr": "Reklamsız müzik",
+   "ids": [
+    "radio-paradise",
+    "fip"
+   ]
+  }
+ ]
+}

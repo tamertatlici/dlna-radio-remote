@@ -1,0 +1,19 @@
+[package]
+name = "radio-core"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Network receiver discovery and control (Pioneer, Onkyo/Pioneer eISCP, Denon/Marantz, Yamaha MusicCast), DLNA playback and an HLS-to-AAC relay"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "2", default-features = false, features = ["tls"] }
+
+[[bin]]
+name = "radioctl"
+path = "src/bin/radioctl.rs"
+
+[[bin]]
+name = "radio-server"
+path = "src/bin/radio-server.rs"
