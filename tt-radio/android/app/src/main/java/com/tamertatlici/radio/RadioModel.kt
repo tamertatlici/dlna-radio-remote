@@ -2,7 +2,12 @@ package com.tamertatlici.radio
 
 import android.app.Application
 import android.content.ComponentName
+import android.database.ContentObserver
+import android.media.AudioManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -21,7 +26,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.guava.await
 import kotlinx.coroutines.launch
 
-enum class Phase { Idle, Connecting, Playing, Paused, Failed }
+enum class Phase { Idle, Connecting, Playing, Paused, Failed, Buffering, WaitingForNetwork }
 
 class RadioModel(app: Application) : AndroidViewModel(app) {
     val library = Library(app)
@@ -43,13 +48,41 @@ class RadioModel(app: Application) : AndroidViewModel(app) {
     var receiver by mutableStateOf<Receiver?>(null); private set
     var receiverStatus by mutableStateOf<ReceiverStatus?>(null); private set
 
+    // Sound: the phone's media volume, mute and the equalizer (shared with the playback service).
+    private val audio = app.getSystemService(AudioManager::class.java)
+    val maxVolume = audio?.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ?: 15
+    var volume by mutableStateOf(audio?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 0); private set
+    var muted by mutableStateOf(false); private set
+    var eqBass by mutableStateOf(0); private set
+    var eqMid by mutableStateOf(0); private set
+    var eqTreble by mutableStateOf(0); private set
+    var eqOk by mutableStateOf(true); private set
+
+    // Weak connections, as the playback service reports them.
+    var onBackup by mutableStateOf(false); private set
+    var cushion by mutableStateOf(0); private set
+    private var waitingForNetwork = false
+    private var gaveUp = false
+    private var reconnecting = false
+    private var wasPlaying = false
+    private var cushionJob: Job? = null
+
     private var queue: List<Station> = emptyList()
     private var titles: Job? = null
     private var sleepJob: Job? = null
+    private var eqPush: Job? = null
     private val prefs = app.getSharedPreferences("player", 0)
+
+    private val volumeObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) {
+            volume = audio?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: volume
+        }
+    }
 
     init {
         refreshFavorites()
+        eqBass = prefs.getInt("eq_bass", 0); eqMid = prefs.getInt("eq_mid", 0); eqTreble = prefs.getInt("eq_treble", 0)
+        app.contentResolver.registerContentObserver(Settings.System.CONTENT_URI, true, volumeObserver)
     }
 
     fun refreshFavorites() {
@@ -63,9 +96,17 @@ class RadioModel(app: Application) : AndroidViewModel(app) {
         val app = getApplication<Application>()
         val token = SessionToken(app, ComponentName(app, PlaybackService::class.java))
         viewModelScope.launch {
-            val c = try { MediaController.Builder(app, token).buildAsync().await() } catch (_: Exception) { return@launch }
+            val c = try {
+                MediaController.Builder(app, token)
+                    .setListener(object : MediaController.Listener {
+                        override fun onExtrasChanged(controller: MediaController, extras: Bundle) = applyExtras(extras)
+                    })
+                    .buildAsync().await()
+            } catch (_: Exception) { return@launch }
             controller = c
             c.addListener(listener)
+            c.volume = if (muted) 0f else 1f
+            applyExtras(c.sessionExtras)
             syncFromPlayer(c)
         }
         refreshHome()
@@ -77,7 +118,19 @@ class RadioModel(app: Application) : AndroidViewModel(app) {
         controller = null
     }
 
-    override fun onCleared() = disconnect()
+    override fun onCleared() {
+        disconnect()
+        getApplication<Application>().contentResolver.unregisterContentObserver(volumeObserver)
+    }
+
+    private fun applyExtras(e: Bundle) {
+        onBackup = e.getBoolean("backup")
+        waitingForNetwork = e.getBoolean("waitingForNetwork")
+        gaveUp = e.getBoolean("gaveUp")
+        reconnecting = e.getBoolean("reconnecting")
+        eqOk = e.getBoolean("eqOk", true)
+        controller?.let(::syncFromPlayer)
+    }
 
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) = syncFromPlayer(player)
@@ -97,14 +150,36 @@ class RadioModel(app: Application) : AndroidViewModel(app) {
             if (s != null && s.id != current?.id) { current = s; track = null }
         }
         setTrack(p.mediaMetadata)
+        if (p.isPlaying) wasPlaying = true
+        if (!p.playWhenReady) wasPlaying = false
         phase = when {
             p.isPlaying -> Phase.Playing
+            p.playWhenReady && gaveUp -> Phase.Failed
+            p.playWhenReady && waitingForNetwork -> Phase.WaitingForNetwork
+            p.playWhenReady && p.playbackState == Player.STATE_BUFFERING && wasPlaying && p.playerError == null -> Phase.Buffering
             p.playWhenReady && (p.playbackState == Player.STATE_BUFFERING || p.playerError != null) -> Phase.Connecting
             p.playWhenReady && p.playbackState == Player.STATE_IDLE -> Phase.Connecting
             current != null && !p.playWhenReady -> Phase.Paused
             else -> Phase.Idle
         }
-        message = if (phase == Phase.Connecting && p.playerError != null) tr("Reconnecting…", "Yeniden bağlanıyor…") else null
+        message = when {
+            phase == Phase.Connecting && (p.playerError != null || reconnecting) ->
+                if (onBackup) tr("Reconnecting on a backup link…", "Yedek bağlantıyla yeniden bağlanıyor…") else tr("Reconnecting…", "Yeniden bağlanıyor…")
+            phase == Phase.Playing && onBackup -> tr("Live, backup link", "Canlı, yedek bağlantı")
+            else -> null
+        }
+        if (phase == Phase.Buffering) watchCushion() else { cushionJob?.cancel(); cushionJob = null }
+    }
+
+    /** While refilling the cushion, shows how many seconds are buffered. */
+    private fun watchCushion() {
+        if (cushionJob?.isActive == true) return
+        cushionJob = viewModelScope.launch {
+            while (phase == Phase.Buffering) {
+                cushion = ((controller?.totalBufferedDuration ?: 0L) / 1000).toInt()
+                delay(500)
+            }
+        }
     }
 
     private fun setTrack(m: MediaMetadata) {
@@ -130,6 +205,8 @@ class RadioModel(app: Application) : AndroidViewModel(app) {
         current = s
         track = null
         message = null
+        wasPlaying = false
+        gaveUp = false
         val r = receiver
         if (r != null) {
             controller?.pause()
@@ -194,6 +271,43 @@ class RadioModel(app: Application) : AndroidViewModel(app) {
             receiver?.let { r -> try { home.stop(r) } catch (_: Exception) {} }
             phase = if (current != null) Phase.Paused else Phase.Idle
             sleepEnd = null
+        }
+    }
+
+    // MARK: sound
+
+    fun applyVolume(v: Int) {
+        audio?.setStreamVolume(AudioManager.STREAM_MUSIC, v.coerceIn(0, maxVolume), 0)
+        volume = audio?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: v
+        if (muted && v > 0) applyMute(false)
+    }
+
+    fun applyMute(on: Boolean) {
+        muted = on
+        val r = receiver
+        if (r != null) {
+            viewModelScope.launch {
+                try { home.mute(r, on) } catch (_: Exception) {}
+                receiverStatus = home.status(r)
+            }
+        } else {
+            controller?.volume = if (on) 0f else 1f
+        }
+    }
+
+    fun setEqualizer(bass: Int, mid: Int, treble: Int) {
+        eqBass = bass.coerceIn(-12, 12); eqMid = mid.coerceIn(-12, 12); eqTreble = treble.coerceIn(-12, 12)
+        prefs.edit().putInt("eq_bass", eqBass).putInt("eq_mid", eqMid).putInt("eq_treble", eqTreble).apply()
+        controller?.sendCustomCommand(
+            SessionCommand(PlaybackService.EQ, Bundle.EMPTY),
+            Bundle().apply { putInt("bass", eqBass); putInt("mid", eqMid); putInt("treble", eqTreble) },
+        )
+        val r = receiver ?: return
+        // The server restarts the receiver's stream for a new sound, so wait until the slider rests.
+        eqPush?.cancel()
+        eqPush = viewModelScope.launch {
+            delay(1200)
+            try { home.setEqualizer(eqBass, eqMid, eqTreble) } catch (_: Exception) {}
         }
     }
 

@@ -26,6 +26,6 @@ istasyonları doğrudan internetten çalar (Wi-Fi veya mobil veri).
 
 - iPhone: Apple Developer Program (yılda 99 USD) gerekir. Sonra TestFlight ile
   bir bağlantı gönderirsiniz, arkadaşlarınız TestFlight uygulamasından kurar.
-- Android: `downloads/TT-Radio-1.0.apk` dosyasını gönderin. Telefonda açıp
+- Android: `downloads/TT-Radio-1.1.apk` dosyasını gönderin. Telefonda açıp
   "bilinmeyen kaynaklardan yüklemeye izin ver" demeleri yeterli. Ücretsiz.
 

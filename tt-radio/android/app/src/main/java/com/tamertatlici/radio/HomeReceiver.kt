@@ -66,6 +66,13 @@ class HomeReceiver(private val base: String = "http://10.0.0.53:8091/api/") {
 
     suspend fun stop(r: Receiver) { call("stop_device", JSONObject().put("ip", r.ip)) }
     suspend fun volume(r: Receiver, up: Boolean) { call("device_volume", JSONObject().put("ip", r.ip).put("up", up)) }
+    suspend fun mute(r: Receiver, on: Boolean) { call("device_mute", JSONObject().put("ip", r.ip).put("on", on)) }
+
+    /** The home server's equalizer, used when the receiver plays. */
+    suspend fun setEqualizer(bass: Int, mid: Int, treble: Int) {
+        call("set_eq", JSONObject().put("bass", bass).put("mid", mid).put("treble", treble), timeout = 45_000)
+    }
+
     suspend fun power(r: Receiver, on: Boolean) { call("device_power", JSONObject().put("ip", r.ip).put("on", on)) }
 
     suspend fun nowPlaying(s: Station): String? =

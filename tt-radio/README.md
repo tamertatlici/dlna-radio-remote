@@ -6,13 +6,14 @@ The phone apps play stations straight from the internet over Wi-Fi or mobile dat
 
 ## Download
 
-- **Android:** [`downloads/TT-Radio-1.0.apk`](downloads/TT-Radio-1.0.apk). Open it on the phone and allow installing from this source. Android 8 or later.
+- **Android:** [`downloads/TT-Radio-1.1.apk`](downloads/TT-Radio-1.1.apk). Open it on the phone and allow installing from this source. Android 8 or later.
 - **iPhone:** build it yourself with Xcode from [`ios/`](ios/) (see [`ios/KURULUM.md`](ios/KURULUM.md)). A free Apple ID installs it on your own iPhone for 7 days at a time.
 
 ## What it does
 
 - Plays HLS (`.m3u8`), Icecast and Shoutcast streams in AAC, HE-AAC and MP3, and shows the song title when the station sends one.
-- Reconnects by itself when the stream drops, for example in a tunnel or when the phone moves from Wi-Fi to mobile data.
+- Rides out weak connections: after the sound runs dry it refills a cushion (4 seconds on Wi-Fi, 10 on mobile data) before playing on, a stall that lasts too long reconnects with growing pauses, and a station that keeps failing moves on to its backup links. Most built-in stations carry backup links, and more are looked up in the Radio Browser directory. With no connection at all it waits and plays on when the connection is back.
+- Volume, mute and a three-band equalizer (bass, mid, treble) with presets. On iPhone the equalizer plays MP3 and AAC streams through an audio engine (AVPlayer cannot shape live streams) and switches HLS stations to their MP3/AAC link when they have one. On Android it works on every stream. On the home receiver, mute goes to the receiver and the equalizer to the home server.
 - Built-in stations from Türkiye, Canada, the UK, Germany and France, plus search across the free [Radio Browser](https://www.radio-browser.info) directory.
 - Favorites, adding a station by its stream link, a sleep timer, English and Turkish.
 - On the home Wi-Fi, plays on a network receiver or speaker through `radio-server`, with volume and power for receivers that allow remote control:

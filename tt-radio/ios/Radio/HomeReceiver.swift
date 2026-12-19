@@ -86,6 +86,17 @@ final class HomeReceiver: ObservableObject {
         let _: AnyDecodable? = try await call("stop_device", ["ip": d.ip])
     }
 
+    func mute(_ on: Bool) async {
+        guard let d = selected, d.control != nil else { return }
+        let _: AnyDecodable? = try? await call("device_mute", ["ip": d.ip, "on": on])
+        await refreshStatus()
+    }
+
+    /// The home server's equalizer, used when the receiver plays.
+    func setEqualizer(_ e: EQSettings) async {
+        let _: AnyDecodable? = try? await call("set_eq", ["bass": e.bass, "mid": e.mid, "treble": e.treble], timeout: 45)
+    }
+
     func volume(up: Bool) async {
         guard let d = selected else { return }
         let _: AnyDecodable? = try? await call("device_volume", ["ip": d.ip, "up": up])

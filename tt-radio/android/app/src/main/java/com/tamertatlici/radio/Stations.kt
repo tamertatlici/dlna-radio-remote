@@ -16,6 +16,8 @@ data class Station(
     val url: String,
     val logo: String? = null,
     val country: String? = null,
+    /** Other links for the same station, tried when the main one fails. */
+    val alts: List<String> = emptyList(),
 ) {
     /** Letters shown when a station has no logo ("KISS 92.5" -> "K925"). */
     val monogram: String
@@ -29,6 +31,7 @@ data class Station(
 
     fun toJson(): JSONObject = JSONObject().put("id", id).put("name", name).put("url", url)
         .put("logo", logo ?: JSONObject.NULL).put("country", country ?: JSONObject.NULL)
+        .put("alts", JSONArray(alts))
 
     companion object {
         fun from(o: JSONObject) = Station(
@@ -37,6 +40,7 @@ data class Station(
             url = o.getString("url"),
             logo = o.optString("logo").takeIf { it.isNotBlank() && it != "null" },
             country = o.optString("country").takeIf { it.isNotBlank() && it != "null" },
+            alts = o.optJSONArray("alts")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
         )
     }
 }

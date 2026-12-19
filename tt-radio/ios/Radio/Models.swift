@@ -7,6 +7,8 @@ struct Station: Codable, Identifiable, Hashable {
     var url: String
     var logo: String?
     var country: String?
+    /// Other links for the same station, tried when the main one fails.
+    var alts: [String]? = nil
 
     var streamURL: URL? { URL(string: url) }
     var logoURL: URL? { logo.flatMap(URL.init(string:)) }

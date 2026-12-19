@@ -5,84 +5,140 @@
    "name": "Joy FM",
    "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/JOY_FM128AAC.aac",
    "logo": "https://mediacdns.karnaval.com/stationsites/joyfm/assets/styles/images/apple_touch-icon.png",
-   "country": "TR"
+   "country": "TR",
+   "alts": [
+    "http://25603.live.streamtheworld.com/JOY_FMAAC_SC",
+    "http://21633.live.streamtheworld.com/JOY_FM128AAC.aac"
+   ]
   },
   {
    "id": "fenomen",
    "name": "Radyo Fenomen",
    "url": "https://live.radyofenomen.com/fenomen/256/chunks.m3u8",
    "logo": "https://cdn.radyofenomen.com/artwork/logo20.png",
-   "country": "TR"
+   "country": "TR",
+   "alts": [
+    "https://live.radyofenomen.com/fenomen/256/icecast.audio",
+    "https://live.radyofenomen.com/fenomen/128/icecast.audio",
+    "https://live.radyofenomen.com/fenomen/128/chunks.m3u8"
+   ]
   },
   {
    "id": "voyage",
    "name": "Radyo Voyage",
    "url": "https://dygedge.radyotvonline.net/radyovoyage/playlist.m3u8",
    "logo": "https://radyovoyage.com/vyg-logo.png",
-   "country": "TR"
+   "country": "TR",
+   "alts": [
+    "http://voyagewmp.radyotvonline.com/;stream.mp3",
+    "https://ssldyg.radyotvonline.com/pozitif/smil:voyage.smil/playlist.m3u8"
+   ]
   },
   {
    "id": "power-smooth-jazz",
    "name": "Power Smooth Jazz",
    "url": "https://listen.powerapp.com.tr/powersmoothjazz/256/chunks.m3u8",
    "logo": "https://cdn.powergroup.com.tr/image/500x500/powerapp/channels/v3/logo_47.png?v=10",
-   "country": "TR"
+   "country": "TR",
+   "alts": [
+    "https://listen.powerapp.com.tr/powersmoothjazz/mpeg/icecast.audio",
+    "https://live.powerapp.com.tr/powersmoothjazz/mpeg/icecast.audio",
+    "https://listen.powerapp.com.tr/powersmoothjazz/128/chunks.m3u8"
+   ]
   },
   {
    "id": "power-smooth",
    "name": "Power Smooth",
    "url": "https://listen.powerapp.com.tr/powersmooth/256/chunks.m3u8",
    "logo": "https://cdn.powergroup.com.tr/image/500x500/powerapp/channels/v3/logo_2634.png?v=10",
-   "country": "TR"
+   "country": "TR",
+   "alts": [
+    "https://listen.powerapp.com.tr/powersmooth/mpeg/icecast.audio",
+    "https://live.powerapp.com.tr/powersmooth/mpeg/icecast.audio",
+    "https://listen.powerapp.com.tr/powersmooth/128/chunks.m3u8"
+   ]
   },
   {
    "id": "power-pop",
    "name": "Power Pop",
    "url": "https://listen.powerapp.com.tr/powerpop/256/chunks.m3u8",
    "logo": "https://cdn.powergroup.com.tr/image/500x500/powerapp/channels/v3/logo_624.png?v=10",
-   "country": "TR"
+   "country": "TR",
+   "alts": [
+    "https://listen.powerapp.com.tr/powerpop/mpeg/icecast.audio",
+    "https://live.powerapp.com.tr/powerpop/mpeg/icecast.audio",
+    "https://listen.powerapp.com.tr/powerpop/128/chunks.m3u8"
+   ]
   },
   {
    "id": "power-xl",
    "name": "Power XL",
    "url": "https://listen.powerapp.com.tr/powerextralounge/256/chunks.m3u8",
    "logo": "https://cdn.powergroup.com.tr/image/500x500/powerapp/channels/v3/logo_38.png?v=10",
-   "country": "TR"
+   "country": "TR",
+   "alts": [
+    "https://listen.powerapp.com.tr/powerextralounge/mpeg/icecast.audio",
+    "https://live.powerapp.com.tr/powerextralounge/mpeg/icecast.audio",
+    "https://listen.powerapp.com.tr/powerextralounge/128/chunks.m3u8"
+   ]
   },
   {
    "id": "power-dance",
    "name": "Power Dance",
    "url": "https://listen.powerapp.com.tr/powerdance/256/chunks.m3u8",
    "logo": "https://cdn.powergroup.com.tr/image/500x500/powerapp/channels/v3/logo_40.png?v=10",
-   "country": "TR"
+   "country": "TR",
+   "alts": [
+    "https://listen.powerapp.com.tr/powerdance/mpeg/icecast.audio",
+    "https://live.powerapp.com.tr/powerdance/mpeg/icecast.audio",
+    "https://listen.powerapp.com.tr/powerdance/128/chunks.m3u8"
+   ]
   },
   {
    "id": "radyo-45lik",
    "name": "Radyo 45'lik",
    "url": "https://stream.radyo45lik.com:4545/",
    "logo": "https://radyo45lik.com/wp-content/uploads/2022/11/cropped-45lik-logo_2020-sade_guncel-fav2-180x180.png",
-   "country": "TR"
+   "country": "TR",
+   "alts": [
+    "http://stream.radyo45lik.com:4545/"
+   ]
   },
   {
    "id": "power-deep",
    "name": "Power Deep",
    "url": "https://listen.powerapp.com.tr/powerdeep/256/chunks.m3u8",
    "logo": "https://cdn.powergroup.com.tr/image/500x500/powerapp/channels/v3/logo_637.png?v=10",
-   "country": "TR"
+   "country": "TR",
+   "alts": [
+    "https://listen.powerapp.com.tr/powerdeep/mpeg/icecast.audio",
+    "https://live.powerapp.com.tr/powerdeep/mpeg/icecast.audio",
+    "https://listen.powerapp.com.tr/powerdeep/128/chunks.m3u8"
+   ]
   },
   {
    "id": "power-earth",
    "name": "Power Earth",
    "url": "https://listen.powerapp.com.tr/powerearth/256/chunks.m3u8",
    "logo": "https://cdn.powergroup.com.tr/image/500x500/powerapp/channels/v3/logo_2408.png?v=10",
-   "country": "TR"
+   "country": "TR",
+   "alts": [
+    "https://listen.powerapp.com.tr/powerearth/mpeg/icecast.audio",
+    "https://live.powerapp.com.tr/powerearth/mpeg/icecast.audio",
+    "https://listen.powerapp.com.tr/powerearth/128/chunks.m3u8"
+   ]
   },
   {
    "id": "power-fm",
    "name": "Power FM",
    "url": "https://live.powerapp.com.tr/powerfmadver/256/playlist.m3u8",
    "logo": "https://cdn.powergroup.com.tr/image/500x500/powerapp/channels/v3/logo_37.png?v=10",
-   "country": "TR"
+   "country": "TR",
+   "alts": [
+    "https://listen.powerapp.com.tr/powerfmadver/mpeg/icecast.audio",
+    "https://live.powerapp.com.tr/powerfmadver/mpeg/icecast.audio",
+    "https://listen.powerapp.com.tr/powerfmadver/128/chunks.m3u8"
+   ]
   },
   {
    "id": "trt3",
@@ -103,14 +159,21 @@
    "name": "Kral Pop",
    "url": "https://dygedge.radyotvonline.net/kralpop/playlist.m3u8",
    "logo": null,
-   "country": "TR"
+   "country": "TR",
+   "alts": [
+    "https://ssldyg.radyotvonline.com/smil/smil:kralpop.smil/playlist.m3u8"
+   ]
   },
   {
    "id": "virgin-tr",
    "name": "Virgin Radio Türkiye",
    "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/VIRGIN_RADIOAAC.aac",
    "logo": null,
-   "country": "TR"
+   "country": "TR",
+   "alts": [
+    "https://playerservices.streamtheworld.com/api/livestream-redirect/VIRGIN_RADIO.mp3",
+    "http://25643.live.streamtheworld.com/VIRGIN_RADIOAAC_SC"
+   ]
   },
   {
    "id": "kiss-925",
@@ -124,42 +187,62 @@
    "name": "Virgin Radio 99.9",
    "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/CKFMFMAAC.aac",
    "logo": null,
-   "country": "CA"
+   "country": "CA",
+   "alts": [
+    "https://playerservices.streamtheworld.com/api/livestream-redirect/CKFMFM.mp3"
+   ]
   },
   {
    "id": "cbc-music",
    "name": "CBC Music",
    "url": "https://cbcradiolive.akamaized.net/hls/live/2041057/ES_R2ETR/master.m3u8",
    "logo": null,
-   "country": "CA"
+   "country": "CA",
+   "alts": [
+    "https://27033.live.streamtheworld.com/CBLFM_CBC_SC"
+   ]
   },
   {
    "id": "capital-london",
    "name": "Capital London",
    "url": "https://media-ssl.musicradio.com/CapitalMP3",
    "logo": null,
-   "country": "GB"
+   "country": "GB",
+   "alts": [
+    "https://media-ssl.musicradio.com/Capital",
+    "https://media-ice.musicradio.com/CapitalMP3"
+   ]
   },
   {
    "id": "bbc-world-service",
    "name": "BBC World Service",
    "url": "https://stream.live.vc.bbcmedia.co.uk/bbc_world_service",
    "logo": "https://rmp.files.bbci.co.uk/rmp-shared-assets/1.4.0/img/network-logos/national/bbc_world_service_colour.svg",
-   "country": "GB"
+   "country": "GB",
+   "alts": [
+    "http://as-hls-ww-live.akamaized.net/pool_87948813/live/ww/bbc_world_service/bbc_world_service.isml/bbc_world_service-audio%3d128000.norewind.m3u8",
+    "http://a.files.bbci.co.uk/media/live/manifesto/audio/simulcast/hls/nonuk/sbr_low/ak/bbc_world_service.m3u8"
+   ]
   },
   {
    "id": "antenne-bayern",
    "name": "Antenne Bayern",
    "url": "https://stream.antenne.de/antenne/stream/mp3",
    "logo": null,
-   "country": "DE"
+   "country": "DE",
+   "alts": [
+    "https://s1-webradio.antenne.de/antenne"
+   ]
   },
   {
    "id": "fip",
    "name": "FIP",
    "url": "https://icecast.radiofrance.fr/fip-hifi.aac",
    "logo": "https://upload.wikimedia.org/wikipedia/commons/thumb/1/16/FIP_logo_2021.svg/960px-FIP_logo_2021.svg.png",
-   "country": "FR"
+   "country": "FR",
+   "alts": [
+    "https://icecast.radiofrance.fr/fip-midfi.mp3"
+   ]
   },
   {
    "id": "nrj-paris",
@@ -173,7 +256,11 @@
    "name": "Radio Paradise",
    "url": "https://stream.radioparadise.com/aac-320",
    "logo": "https://radioparadise.com/apple-touch-icon.png",
-   "country": "US"
+   "country": "US",
+   "alts": [
+    "http://stream-uk1.radioparadise.com/aac-320",
+    "https://stream.radioparadise.com/mp3-192"
+   ]
   }
  ],
  "favorites": [

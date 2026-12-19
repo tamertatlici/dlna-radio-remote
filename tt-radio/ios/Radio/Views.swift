@@ -1,5 +1,6 @@
 import SwiftUI
 import AVKit
+import MediaPlayer
 
 enum Theme {
     static let bg = Color(red: 14 / 255, green: 20 / 255, blue: 48 / 255)
@@ -29,6 +30,17 @@ struct RadioApp: App {
                 .preferredColorScheme(.dark)
                 .task {
                     player.home = home
+                    player.findBackups = { [library] s in await library.backups(for: s) }
+                    #if DEBUG
+                    // Test hooks for the simulator: environment DEBUG_STATION='<station JSON>', DEBUG_EQ=1, DEBUG_MUTE=1
+                    let env = ProcessInfo.processInfo.environment
+                    if let json = env["DEBUG_STATION"], let st = try? JSONDecoder().decode(Station.self, from: Data(json.utf8)) {
+                        if env["DEBUG_MUTE"] == "1" { player.setMuted(true) }
+                        player.setEqualizer(env["DEBUG_EQ"] == "1" ? EQSettings(bass: 6, mid: 0, treble: 3) : EQSettings())
+                        player.play(st)
+                        return
+                    }
+                    #endif
                     await home.refresh()
                 }
                 .onChange(of: phase) { p in
@@ -85,6 +97,7 @@ struct NowPlayingCard: View {
     @EnvironmentObject var player: Player
     @EnvironmentObject var library: Library
     @EnvironmentObject var home: HomeReceiver
+    @State private var showEQ = false
 
     var body: some View {
         VStack(spacing: 14) {
@@ -112,7 +125,7 @@ struct NowPlayingCard: View {
                 } label: {
                     ZStack {
                         Circle().fill(Theme.signal).frame(width: 78, height: 78)
-                        if player.status == .connecting || player.status == .reconnecting {
+                        if [.connecting, .reconnecting, .buffering, .waitingForNetwork].contains(player.status) {
                             ProgressView().tint(Theme.bg)
                         } else {
                             Image(systemName: player.isActive ? (home.selected != nil ? "stop.fill" : "pause.fill") : "play.fill")
@@ -125,14 +138,34 @@ struct NowPlayingCard: View {
                 RoundButton(system: "forward.end.fill") { player.step(1) }
             }
             if home.selected?.control != nil {
-                HStack(spacing: 14) {
+                HStack(spacing: 12) {
+                    RoundButton(system: home.status?.mute == true ? "speaker.slash.fill" : "speaker.wave.2.fill") {
+                        player.setMuted(!(home.status?.mute ?? false))
+                    }
                     RoundButton(system: "minus") { Task { await home.volume(up: false) } }
-                    Text(home.volumeText).font(.body.weight(.semibold).monospacedDigit()).frame(minWidth: 90)
+                    Text(home.volumeText).font(.body.weight(.semibold).monospacedDigit()).frame(minWidth: 80)
                     RoundButton(system: "plus") { Task { await home.volume(up: true) } }
                     RoundButton(system: "power") { Task { await home.power() } }
                 }
+            } else if home.selected == nil {
+                HStack(spacing: 12) {
+                    Button {
+                        player.setMuted(!player.muted)
+                    } label: {
+                        Image(systemName: player.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                            .font(.system(size: 17, weight: .bold))
+                            .foregroundStyle(player.muted ? Theme.amber : Theme.ink)
+                            .frame(width: 40, height: 40)
+                    }
+                    .accessibilityLabel(player.muted ? L("Unmute", "Sesi aç") : L("Mute", "Sessize al"))
+                    SystemVolume().frame(height: 34)
+                }
             }
             HStack(spacing: 10) {
+                Button { showEQ = true } label: {
+                    Label(L("Sound", "Ses ayarı"), systemImage: "slider.vertical.3")
+                }
+                .buttonStyle(ChipStyle(on: !player.eq.isFlat))
                 SleepMenu()
                 if let s = player.current {
                     Button {
@@ -147,16 +180,23 @@ struct NowPlayingCard: View {
         }
         .padding(18)
         .background(Theme.panel, in: RoundedRectangle(cornerRadius: 28))
+        .sheet(isPresented: $showEQ) { EqualizerSheet().presentationDetents([.medium]) }
     }
 
     private var statusText: String {
         switch player.status {
         case .idle: return L("Tap play to listen", "Dinlemek için oynat'a dokunun")
         case .connecting: return L("Connecting…", "Bağlanıyor…")
-        case .reconnecting: return L("Reconnecting…", "Yeniden bağlanıyor…")
+        case .reconnecting:
+            return player.onBackup ? L("Reconnecting on a backup link…", "Yedek bağlantıyla yeniden bağlanıyor…") : L("Reconnecting…", "Yeniden bağlanıyor…")
+        case .buffering:
+            let have = Int(player.cushionSeconds.rounded(.down)), want = Int(player.cushionTarget)
+            return L("Weak connection, buffering \(have)/\(want) s", "Bağlantı zayıf, tampon doluyor \(have)/\(want) sn")
+        case .waitingForNetwork:
+            return L("No connection. Plays again when it is back.", "Bağlantı yok. Gelince kaldığı yerden çalar.")
         case .playing:
             if let d = home.selected { return L("Live on \(d.name)", "\(d.name) üzerinde canlı") }
-            return L("Live", "Canlı")
+            return player.onBackup ? L("Live, backup link", "Canlı, yedek bağlantı") : L("Live", "Canlı")
         case .paused: return L("Paused", "Duraklatıldı")
         case .failed(let m): return m
         }
@@ -426,6 +466,74 @@ struct SearchView: View {
                 .onTapGesture { player.play(s, from: library.results) }
                 .padding(.vertical, 4)
             }
+        }
+    }
+}
+
+// MARK: Volume and equalizer
+
+/// The phone's own volume slider (it also moves with the volume buttons and the car's knob over Bluetooth).
+#if os(iOS)
+struct SystemVolume: UIViewRepresentable {
+    func makeUIView(context: Context) -> MPVolumeView {
+        let v = MPVolumeView(frame: .zero)
+        v.showsRouteButton = false
+        v.tintColor = UIColor(Theme.teal)
+        return v
+    }
+    func updateUIView(_ uiView: MPVolumeView, context: Context) {}
+}
+#else
+struct SystemVolume: View {
+    var body: some View { Slider(value: .constant(0.5)) }
+}
+#endif
+
+struct EqualizerSheet: View {
+    @EnvironmentObject var player: Player
+    @EnvironmentObject var home: HomeReceiver
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(L("Sound", "Ses ayarı")).font(.title2.weight(.bold))
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(EQSettings.presets, id: \.en) { p in
+                        Button(L(p.en, p.tr)) { player.setEqualizer(p.eq) }
+                            .buttonStyle(ChipStyle(on: player.eq == p.eq))
+                    }
+                }
+            }
+            band(L("Bass", "Bas"), \.bass)
+            band(L("Mid", "Orta"), \.mid)
+            band(L("Treble", "Tiz"), \.treble)
+            Text(note).font(.footnote).foregroundStyle(Theme.muted)
+            Spacer(minLength: 0)
+        }
+        .padding(20)
+        .background(Theme.bg.ignoresSafeArea())
+    }
+
+    private var note: String {
+        if let d = home.selected {
+            return L("While \(d.name) plays, the home server applies the sound settings, so a change takes a few seconds.",
+                     "\(d.name) çalarken ses ayarını ev sunucusu uygular, değişiklik birkaç saniye sürer.")
+        }
+        if player.eqWorks == false {
+            return L("This station streams only in a format (HLS) where the phone cannot change the sound. The settings apply to other stations.",
+                     "Bu istasyon sadece telefonun sesi değiştiremediği bir biçimde (HLS) yayın yapıyor. Ayarlar diğer istasyonlarda geçerli.")
+        }
+        return L("Changes are heard right away and kept for next time.", "Değişiklik hemen duyulur ve bir dahaki sefere saklanır.")
+    }
+
+    private func band(_ title: String, _ key: WritableKeyPath<EQSettings, Int>) -> some View {
+        HStack {
+            Text(title).font(.subheadline.weight(.semibold)).frame(width: 56, alignment: .leading)
+            Slider(value: Binding(
+                get: { Double(player.eq[keyPath: key]) },
+                set: { v in var e = player.eq; e[keyPath: key] = Int(v.rounded()); if e != player.eq { player.setEqualizer(e) } }
+            ), in: -12...12, step: 1)
+            Text(String(format: "%+d dB", player.eq[keyPath: key])).font(.footnote.monospacedDigit()).frame(width: 52, alignment: .trailing)
         }
     }
 }

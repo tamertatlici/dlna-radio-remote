@@ -11,6 +11,7 @@ final class Library: ObservableObject {
 
     private let catalogue = Catalogue.shared
     private var found: [String: Station] = [:]
+    private var backupCache: [String: [String]] = [:]
     private let defaults = UserDefaults.standard
 
     init() {
@@ -82,6 +83,35 @@ final class Library: ObservableObject {
     }
 
     private static let hosts = ["de1.api.radio-browser.info", "fi1.api.radio-browser.info", "de2.api.radio-browser.info"]
+
+    /// Other links for the same station in the Radio Browser directory, best first.
+    func backups(for s: Station) async -> [String] {
+        if let cached = backupCache[s.id] { return cached }
+        var c = URLComponents()
+        c.scheme = "https"
+        c.path = "/json/stations/search"
+        c.queryItems = [URLQueryItem(name: "name", value: s.name), URLQueryItem(name: "nameExact", value: "true"),
+                        URLQueryItem(name: "hidebroken", value: "true"), URLQueryItem(name: "order", value: "votes"),
+                        URLQueryItem(name: "reverse", value: "true"), URLQueryItem(name: "limit", value: "10")]
+        for host in Self.hosts {
+            c.host = host
+            guard let url = c.url else { continue }
+            var req = URLRequest(url: url, timeoutInterval: 6)
+            req.setValue("Radio/1.0 (iOS)", forHTTPHeaderField: "User-Agent")
+            guard let (data, resp) = try? await URLSession.shared.data(for: req),
+                  (resp as? HTTPURLResponse)?.statusCode == 200,
+                  let rows = try? JSONDecoder().decode([RBStation].self, from: data) else { continue }
+            var links: [String] = []
+            for r in rows where s.country == nil || r.countrycode == nil || r.countrycode == s.country {
+                for u in [r.url_resolved ?? "", r.url] where u.hasPrefix("http") && u != s.url && !links.contains(u) {
+                    links.append(u)
+                }
+            }
+            backupCache[s.id] = links
+            return links
+        }
+        return []
+    }
 
     func search(_ text: String, country: String) async {
         let q = text.trimmingCharacters(in: .whitespaces)

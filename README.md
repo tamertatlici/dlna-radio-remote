@@ -1,8 +1,8 @@
 # Radyo Kumandası (DLNA Radio Remote)
 
-> **Yeni: [TT Radio](tt-radio/)**. Telefonda, arabada ve evdeki alıcıda internet radyosu: native iPhone ve Android uygulamaları, arka planda çalma, arabanın Bluetooth sistemi ve direksiyon tuşları, evde alıcıya gönderme. Android sürümünü [buradan indirin](tt-radio/downloads/TT-Radio-1.0.apk).
+> **Yeni: [TT Radio](tt-radio/)**. Telefonda, arabada ve evdeki alıcıda internet radyosu: native iPhone ve Android uygulamaları, arka planda çalma, arabanın Bluetooth sistemi ve direksiyon tuşları, evde alıcıya gönderme. Android sürümünü [buradan indirin](tt-radio/downloads/TT-Radio-1.1.apk).
 >
-> **New: [TT Radio](tt-radio/)**, internet radio on the phone, in the car and on the home receiver, with native iPhone and Android apps. [Download the Android app](tt-radio/downloads/TT-Radio-1.0.apk).
+> **New: [TT Radio](tt-radio/)**, internet radio on the phone, in the car and on the home receiver, with native iPhone and Android apps. [Download the Android app](tt-radio/downloads/TT-Radio-1.1.apk).
 
 Eski ağ alıcılarında (örneğin Pioneer VSX serisi) dahili internet radyosu artık çalışmıyor: vTuner hizmeti kapandı ve birçok istasyon bu cihazların çözemediği HTTPS, AAC+ veya HLS formatlarına geçti.
 

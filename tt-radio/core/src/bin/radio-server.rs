@@ -139,6 +139,14 @@ impl App {
                 receiver::volume_step(&c, b("up")?)?;
                 Ok(Value::Null)
             }
+            "device_mute" => {
+                let ip = s("ip")?;
+                let d = self.device(&ip)?;
+                let c = d.control.ok_or("This device cannot be muted remotely.")?;
+                self.forget_status(&ip);
+                receiver::mute(&c, b("on")?)?;
+                Ok(Value::Null)
+            }
             "play_on_device" => {
                 let _one = self.op.lock().unwrap_or_else(|e| e.into_inner());
                 let ip = s("ip")?;
